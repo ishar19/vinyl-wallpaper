@@ -1,0 +1,4 @@
+.build/
+VinylWallpaper.app/
+dist/
+*.dmg

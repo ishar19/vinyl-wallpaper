@@ -1,0 +1,82 @@
+# Vinyl Wallpaper
+
+A macOS menu-bar app that turns whatever you're playing in Spotify into your desktop:
+the album cover sits in a sleeve on a wooden desk, next to a turntable playing the same
+record. **When the music plays, the record actually spins at 33⅓ rpm**, and the tonearm
+tracks inward as the song progresses. Pause, and the platter stops where it is and the
+arm returns to its rest.
+
+Everything except the album cover is drawn procedurally — the wood grain, the light
+falling through the blinds, the grooves, the chrome on the arm. No image assets.
+
+## Build and run
+
+```sh
+./build.sh          # compiles and assembles VinylWallpaper.app
+open VinylWallpaper.app
+```
+
+Requires macOS 13+ and Swift 6 (Xcode command line tools). On first launch macOS asks
+for permission to control Spotify — that's how the app reads the current track. If you
+miss the prompt, the menu offers a shortcut to **Privacy & Security → Automation**.
+
+The app has no Dock icon. Look for the ⏺ disc in the menu bar.
+
+## Menu
+
+| Item | What it does |
+| --- | --- |
+| **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
+| **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
+| **Redraw now** | Force a re-render. |
+| **Open at Login** | Register as a login item so it's there after a reboot. |
+| **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
+| **Quit** | The still wallpaper stays behind. |
+
+## How it works
+
+Three pieces:
+
+**Reading Spotify** (`SpotifyClient.swift`) — polls every 2s over AppleScript for the
+track id, cover URL, play state and position. It checks for a running Spotify process
+first, because `tell application "Spotify"` would otherwise launch it.
+
+**Drawing the scene** (`VinylRenderer.swift`) — renders at native backing-store
+resolution. The desk is a per-pixel pass: 1D value-noise wood grain, plus diagonal
+window-blind shadows that desaturate and cool the wood rather than merely darkening it
+(without that, the bars read as more grain). The rest is Core Graphics — grooves as
+~130 stroked circles with noisy alpha, chrome lit per-segment along the arm tube so the
+highlight runs along its length, and a tonearm whose stylus position is solved as a real
+circle-circle intersection, so the needle sweeps the arc a pivoted arm actually traces.
+
+**Putting it on screen** (`DesktopStage.swift`) — a borderless window pinned at
+`kCGDesktopWindowLevel`, below your icons and every app window, hosting three
+CALayers: a static backdrop, the record, and the tonearm. The record layer gets an
+infinite `transform.rotation.z` animation, so the spin runs on the render server at
+**0% app CPU**. Play/pause freezes and resumes the layer's own clock, which is why the
+platter holds its angle instead of snapping back to zero.
+
+The desktop picture itself is also set to a still frame of the same scene
+(`Wallpaper.swift`), so the album is still there if you quit the app or before the
+window comes up. Your original wallpaper is recorded once, on first launch, and restored
+on request.
+
+## Notes
+
+- Spotify's CDN only exposes a 640px cover, so the big sleeve is upscaled from that.
+- Multi-display works: each screen gets its own stage, rendered at its own resolution,
+  and re-laid-out when you plug or unplug something.
+- Ad-hoc signed, so the Automation permission is tied to the current build's signature —
+  rebuilding or moving the app may prompt again.
+
+## Iterating on the artwork
+
+Render a frame to a PNG without touching the desktop:
+
+```sh
+./.build/release/VinylWallpaper --preview <cover-url-or-path> out.png 3024 1964 0.25
+#                                                                     w    h    progress
+./.build/release/VinylWallpaper --preview cover.jpg out.png 3024 1964 parked
+```
+
+`VINYL_DEBUG=1` traces the poll/render loop on stderr.

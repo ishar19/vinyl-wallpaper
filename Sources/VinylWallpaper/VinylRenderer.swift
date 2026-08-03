@@ -1,0 +1,736 @@
+import AppKit
+import CoreGraphics
+
+struct RenderOptions {
+    var pixelSize: CGSize
+    /// 0...1 through the track — drives how far in the needle has tracked.
+    var progress: Double = 0
+    /// Arm lifted to its rest when nothing is playing.
+    var parked: Bool = false
+}
+
+/// Draws the turntable scene: wood desk, album sleeve, plinth, record, tonearm.
+/// Everything is procedural — no image assets besides the album cover itself.
+struct VinylRenderer {
+
+    // MARK: Layout
+
+    private struct Scene {
+        var plinth: CGRect
+        var sleeveCenter: CGPoint
+        var sleeveSide: CGFloat
+        var sleeveAngle: CGFloat
+        var platterCenter: CGPoint
+        var discRadius: CGFloat
+    }
+
+    private func layout(for size: CGSize) -> Scene {
+        var plinthH = size.height * 0.58
+        var plinthW = plinthH * 1.15
+        var sleeve = plinthH * 0.83
+        var gap = plinthH * 0.019
+
+        // Shrink to fit ultra-wide-but-short or portrait displays.
+        let maxW = size.width * 0.86
+        let total = sleeve + gap + plinthW
+        if total > maxW {
+            let k = maxW / total
+            plinthH *= k; plinthW *= k; sleeve *= k; gap *= k
+        }
+
+        let groupW = sleeve + gap + plinthW
+        let left = (size.width - groupW) / 2
+        let centerY = size.height * 0.53
+
+        let plinth = CGRect(x: left + sleeve + gap, y: centerY - plinthH / 2,
+                            width: plinthW, height: plinthH)
+        return Scene(
+            plinth: plinth,
+            sleeveCenter: CGPoint(x: left + sleeve / 2, y: centerY - plinthH * 0.093),
+            sleeveSide: sleeve,
+            sleeveAngle: 1.4 * .pi / 180,
+            platterCenter: CGPoint(x: plinth.minX + plinthW * 0.36, y: plinth.midY),
+            discRadius: plinthH * 0.365
+        )
+    }
+
+    // MARK: Entry point
+
+    func render(artwork: CGImage, options: RenderOptions) -> CGImage? {
+        let w = Int(options.pixelSize.width.rounded())
+        let h = Int(options.pixelSize.height.rounded())
+        guard w > 64, h > 64 else { return nil }
+
+        let bytesPerRow = w * 4
+        guard let buffer = calloc(h * bytesPerRow, 1) else { return nil }
+        defer { free(buffer) }
+
+        drawDesk(into: buffer.assumingMemoryBound(to: UInt8.self),
+                 width: w, height: h, bytesPerRow: bytesPerRow)
+
+        guard let ctx = CGContext(
+            data: buffer, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                        CGBitmapInfo.byteOrder32Big.rawValue
+        ) else { return nil }
+
+        ctx.setAllowsAntialiasing(true)
+        ctx.interpolationQuality = .high
+
+        let scene = layout(for: CGSize(width: w, height: h))
+        drawSleeve(ctx, scene, artwork: artwork)
+        drawPlinth(ctx, scene)
+        drawRecordShadow(ctx, scene)
+        drawDisc(ctx, center: scene.platterCenter, radius: scene.discRadius, artwork: artwork)
+        drawTonearm(ctx, scene, options: options)
+        drawControls(ctx, scene)
+
+        return ctx.makeImage()
+    }
+
+    /// The same scene split into three pieces so Core Animation can spin the record
+    /// on its own, without redrawing anything else.
+    struct SceneLayers {
+        var backdrop: CGImage
+        /// Square, transparent outside the disc; rotates about its own centre.
+        var record: CGImage
+        var recordFrame: CGRect
+        var arm: CGImage
+        var armFrame: CGRect
+    }
+
+    func renderLayers(artwork: CGImage, options: RenderOptions) -> SceneLayers? {
+        let w = Int(options.pixelSize.width.rounded())
+        let h = Int(options.pixelSize.height.rounded())
+        guard w > 64, h > 64 else { return nil }
+        let scene = layout(for: CGSize(width: w, height: h))
+
+        // --- backdrop: everything that never moves ---
+        let bytesPerRow = w * 4
+        guard let buffer = calloc(h * bytesPerRow, 1) else { return nil }
+        defer { free(buffer) }
+        drawDesk(into: buffer.assumingMemoryBound(to: UInt8.self),
+                 width: w, height: h, bytesPerRow: bytesPerRow)
+        guard let backdropCtx = CGContext(
+            data: buffer, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                        CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
+        backdropCtx.setAllowsAntialiasing(true)
+        backdropCtx.interpolationQuality = .high
+        drawSleeve(backdropCtx, scene, artwork: artwork)
+        drawPlinth(backdropCtx, scene)
+        drawRecordShadow(backdropCtx, scene)
+        drawControls(backdropCtx, scene)
+        guard let backdrop = backdropCtx.makeImage() else { return nil }
+
+        // --- the record, drawn centred in its own square canvas ---
+        let R = scene.discRadius
+        let side = Int((R * 2).rounded(.up)) + 2
+        guard let discCtx = transparentContext(width: side, height: side) else { return nil }
+        drawDisc(discCtx, center: CGPoint(x: Double(side) / 2, y: Double(side) / 2),
+                 radius: R, artwork: artwork)
+        guard let record = discCtx.makeImage() else { return nil }
+        let recordFrame = CGRect(x: scene.platterCenter.x - Double(side) / 2,
+                                 y: scene.platterCenter.y - Double(side) / 2,
+                                 width: Double(side), height: Double(side))
+
+        // --- the tonearm, in a canvas the size of the plinth ---
+        let armFrame = scene.plinth.insetBy(dx: -scene.plinth.height * 0.06,
+                                            dy: -scene.plinth.height * 0.06)
+        guard let armCtx = transparentContext(width: Int(armFrame.width.rounded(.up)),
+                                             height: Int(armFrame.height.rounded(.up)))
+        else { return nil }
+        armCtx.translateBy(x: -armFrame.minX, y: -armFrame.minY)
+        drawTonearm(armCtx, scene, options: options)
+        guard let arm = armCtx.makeImage() else { return nil }
+
+        return SceneLayers(backdrop: backdrop, record: record, recordFrame: recordFrame,
+                           arm: arm, armFrame: armFrame)
+    }
+
+    /// Just the tonearm. Redrawn on its own as the needle tracks inward, which keeps
+    /// the spinning record layer untouched.
+    func renderArm(options: RenderOptions) -> (image: CGImage, frame: CGRect)? {
+        let w = Int(options.pixelSize.width.rounded())
+        let h = Int(options.pixelSize.height.rounded())
+        guard w > 64, h > 64 else { return nil }
+        let scene = layout(for: CGSize(width: w, height: h))
+        let frame = scene.plinth.insetBy(dx: -scene.plinth.height * 0.06,
+                                         dy: -scene.plinth.height * 0.06)
+        guard let ctx = transparentContext(width: Int(frame.width.rounded(.up)),
+                                           height: Int(frame.height.rounded(.up)))
+        else { return nil }
+        ctx.translateBy(x: -frame.minX, y: -frame.minY)
+        drawTonearm(ctx, scene, options: options)
+        guard let image = ctx.makeImage() else { return nil }
+        return (image, frame)
+    }
+
+    private func transparentContext(width: Int, height: Int) -> CGContext? {
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                        CGBitmapInfo.byteOrder32Big.rawValue)
+        ctx?.setAllowsAntialiasing(true)
+        ctx?.interpolationQuality = .high
+        return ctx
+    }
+
+    // MARK: Desk — per-pixel wood, light shafts, vignette
+
+    private func drawDesk(into px: UnsafeMutablePointer<UInt8>,
+                          width w: Int, height h: Int, bytesPerRow: Int) {
+        let fw = Double(w), fh = Double(h)
+        let shaftPeriod = 0.62                   // in fractions of the width
+        let shaftSin = 0.891, shaftCos = 0.454   // ~63° bars, top-left → bottom-right
+
+        // Wood palette: deep walnut through to sunlit teak.
+        let dark = (r: 132.0, g: 72.0, b: 30.0)
+        let mid = (r: 176.0, g: 103.0, b: 45.0)
+        let light = (r: 208.0, g: 136.0, b: 70.0)
+
+        for y in 0..<h {
+            let fy = Double(y)
+            let v = fy / fh
+            let row = px + y * bytesPerRow
+
+            // Grain wanders slightly down the length of the board.
+            let wobble = (sin(v * 5.2) * 0.010 + fbm(v * 3.1, octaves: 2, seed: 41) * 0.014)
+
+            for x in 0..<w {
+                let fx = Double(x)
+                let u = fx / fw
+
+                // --- grain: broad bands, fine streaks, the odd dark growth ring ---
+                let gx = u + wobble
+                var g = fbm(gx * 14, octaves: 3, seed: 3) * 0.54
+                     + fbm(gx * 76, octaves: 2, seed: 9) * 0.28
+                     + valueNoise(gx * 300, seed: 23) * 0.18     // hairline grain
+                g = 0.5 + (g - 0.5) * 1.05
+                let ribbon = smoothstep(0.64, 0.88, fbm(gx * 30, octaves: 2, seed: 17))
+                g = clamp01(g - ribbon * 0.34)
+
+                var r: Double, gg: Double, b: Double
+                if g < 0.5 {
+                    let t = g / 0.5
+                    r = lerp(dark.r, mid.r, t); gg = lerp(dark.g, mid.g, t); b = lerp(dark.b, mid.b, t)
+                } else {
+                    let t = (g - 0.5) / 0.5
+                    r = lerp(mid.r, light.r, t); gg = lerp(mid.g, light.g, t); b = lerp(mid.b, light.b, t)
+                }
+
+                // --- ambient shape: daylight from the upper left, plus a vignette ---
+                var lightness = 1.0
+                lightness += 0.13 * (1 - clamp01(u * 0.6 + (1 - v) * 0.4))
+                lightness -= 0.09 * clamp01(u * 0.6 + v * 0.4 - 0.45)
+                let dx = (u - 0.5) * 2, dy = (v - 0.5) * 2
+                let rad = sqrt(dx * dx * 0.85 + dy * dy)
+                lightness -= 0.30 * smoothstep(0.50, 1.35, rad)
+
+                // --- diagonal window-blind shadows ---
+                // Shade isn't just darker wood: it loses saturation and cools off,
+                // while the sunlit stretches gain warmth. That contrast is what makes
+                // the bars read as light rather than as more grain.
+                let s = (u * shaftSin - (fy / fw) * shaftCos) / shaftPeriod
+                let t = s - floor(s)
+                let bar = 1 - smoothstep(0.06, 0.23, abs(t - 0.5))
+                let sun = 1 - bar
+
+                let lum = 0.30 * r + 0.59 * gg + 0.11 * b
+                let sat = 1 - 0.34 * bar
+                r = lum + (r - lum) * sat
+                gg = lum + (gg - lum) * sat
+                b = lum + (b - lum) * sat
+
+                lightness *= 1 - 0.38 * bar
+                r *= lightness * (1 + 0.07 * sun)
+                gg *= lightness * (1 + 0.02 * sun)
+                b *= lightness * (1 - 0.07 * sun + 0.10 * bar)
+
+                let o = row + x * 4
+                o[0] = UInt8(min(max(r, 0), 255))
+                o[1] = UInt8(min(max(gg, 0), 255))
+                o[2] = UInt8(min(max(b, 0), 255))
+                o[3] = 255
+            }
+        }
+    }
+
+    // MARK: Album sleeve
+
+    private func drawSleeve(_ ctx: CGContext, _ s: Scene, artwork: CGImage) {
+        let side = s.sleeveSide
+        ctx.withState {
+            ctx.translateBy(x: s.sleeveCenter.x, y: s.sleeveCenter.y)
+            ctx.rotate(by: s.sleeveAngle)
+            let r = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
+
+            ctx.dropShadow(dx: side * 0.018, dy: -side * 0.028, blur: side * 0.055, alpha: 0.46)
+            ctx.setFillColor(rgb(250, 248, 244))
+            ctx.fill(r)
+            ctx.clearShadow()
+
+            ctx.drawFilling(artwork, in: r)
+
+            // Cardboard sheen: lit from the upper left, falling off to the lower right.
+            ctx.withState {
+                ctx.addRect(r); ctx.clip()
+                ctx.axialGradient(
+                    from: CGPoint(x: r.minX, y: r.maxY), to: CGPoint(x: r.maxX, y: r.minY),
+                    colors: [rgb(255, 255, 255, 0.16), rgb(255, 255, 255, 0.03),
+                             rgb(0, 0, 0, 0.05), rgb(0, 0, 0, 0.16)],
+                    locations: [0, 0.34, 0.68, 1])
+            }
+
+            // Printed-edge highlight and the shaded fore-edge.
+            ctx.setStrokeColor(rgb(255, 255, 255, 0.34))
+            ctx.setLineWidth(max(1, side * 0.0022))
+            ctx.stroke(r.insetBy(dx: side * 0.001, dy: side * 0.001))
+            ctx.setFillColor(rgb(40, 26, 16, 0.22))
+            ctx.fill(CGRect(x: r.maxX - side * 0.006, y: r.minY, width: side * 0.006, height: side))
+        }
+    }
+
+    // MARK: Turntable body
+
+    private func drawPlinth(_ ctx: CGContext, _ s: Scene) {
+        let p = s.plinth
+        let radius = p.height * 0.035
+
+        // Walnut base peeking out along the right and bottom edges.
+        let base = p.insetBy(dx: -p.height * 0.014, dy: -p.height * 0.014)
+            .offsetBy(dx: p.height * 0.010, dy: -p.height * 0.012)
+        ctx.withState {
+            ctx.dropShadow(dx: p.height * 0.012, dy: -p.height * 0.030,
+                           blur: p.height * 0.055, alpha: 0.52)
+            ctx.fillRoundedRect(base, radius: radius * 1.2, color: rgb(88, 48, 21))
+        }
+        ctx.withState {
+            ctx.clipToRoundedRect(base, radius: radius * 1.2)
+            ctx.axialGradient(from: CGPoint(x: base.minX, y: base.maxY),
+                              to: CGPoint(x: base.maxX, y: base.minY),
+                              colors: [rgb(255, 255, 255, 0.16), rgb(0, 0, 0, 0.22)],
+                              locations: [0, 1])
+        }
+
+        // Linen-wrapped top plate.
+        ctx.withState {
+            ctx.dropShadow(dx: 0, dy: -p.height * 0.006, blur: p.height * 0.016, alpha: 0.30)
+            ctx.fillRoundedRect(p, radius: radius, color: rgb(232, 228, 218))
+        }
+        ctx.withState {
+            ctx.clipToRoundedRect(p, radius: radius)
+            if let weave = Self.linenTile {
+                ctx.withState {
+                    ctx.setAlpha(0.5)
+                    ctx.draw(weave, in: CGRect(x: p.minX, y: p.minY, width: 256, height: 256),
+                             byTiling: true)
+                }
+            }
+            ctx.axialGradient(from: CGPoint(x: p.minX, y: p.maxY),
+                              to: CGPoint(x: p.maxX, y: p.minY),
+                              colors: [rgb(255, 255, 255, 0.42), rgb(255, 255, 255, 0.0),
+                                       rgb(90, 76, 58, 0.10), rgb(90, 76, 58, 0.20)],
+                              locations: [0, 0.38, 0.75, 1])
+        }
+        ctx.setStrokeColor(rgb(120, 106, 86, 0.32))
+        ctx.setLineWidth(max(1, p.height * 0.0022))
+        ctx.addPath(CGPath(roundedRect: p, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.strokePath()
+
+        // Recessed well the platter sits in.
+        let c = s.platterCenter, dr = s.discRadius
+        ctx.fillCircle(center: c, radius: dr * 1.062, color: rgb(198, 192, 180))
+        ctx.withState {
+            ctx.clipToCircle(center: c, radius: dr * 1.062)
+            ctx.radialGradient(center: c, innerRadius: dr * 0.90, outerRadius: dr * 1.062,
+                               colors: [rgb(0, 0, 0, 0.0), rgb(0, 0, 0, 0.34)],
+                               locations: [0, 1])
+        }
+        ctx.strokeCircle(center: c, radius: dr * 1.062, width: max(1, dr * 0.005),
+                         color: rgb(255, 255, 255, 0.30))
+        // Aluminium platter rim just under the record.
+        ctx.fillCircle(center: c, radius: dr * 1.028, color: rgb(154, 152, 147))
+    }
+
+    /// 256×256 tileable fabric weave, built once.
+    private static let linenTile: CGImage? = {
+        let n = 256, bpr = n * 4
+        guard let buf = calloc(n * bpr, 1) else { return nil }
+        defer { free(buf) }
+        let px = buf.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<n {
+            for x in 0..<n {
+                let thread = sin(Double(x) * .pi / 2) * 0.5 + sin(Double(y) * .pi / 2) * 0.5
+                let speck = hashToUnit(y * 977 + x) - 0.5
+                let v = thread * 0.4 + speck * 0.9
+                let o = px + y * bpr + x * 4
+                let a = UInt8(clamp01(abs(v) * 0.30) * 255)
+                let lightThread = v > 0
+                let level: UInt8 = lightThread ? 255 : 90
+                // premultiplied
+                o[0] = UInt8(Double(level) * Double(a) / 255)
+                o[1] = o[0]; o[2] = o[0]; o[3] = a
+            }
+        }
+        guard let ctx = CGContext(data: buf, width: n, height: n, bitsPerComponent: 8,
+                                  bytesPerRow: bpr, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return nil }
+        return ctx.makeImage()
+    }()
+
+    // MARK: The record
+
+    /// The record's cast shadow belongs to the backdrop, not to the spinning disc:
+    /// an offset shadow rotating with the record would visibly orbit it.
+    private func drawRecordShadow(_ ctx: CGContext, _ s: Scene) {
+        let R = s.discRadius
+        ctx.withState {
+            ctx.dropShadow(dx: R * 0.012, dy: -R * 0.030, blur: R * 0.070, alpha: 0.55)
+            ctx.fillCircle(center: s.platterCenter, radius: R, color: rgb(17, 17, 21))
+        }
+    }
+
+    private func drawDisc(_ ctx: CGContext, center c: CGPoint, radius R: CGFloat,
+                          artwork: CGImage) {
+        let labelR = R * 0.30
+        ctx.fillCircle(center: c, radius: R, color: rgb(17, 17, 21))
+
+        ctx.withState {
+            ctx.clipToCircle(center: c, radius: R)
+
+            // Base: slightly domed black.
+            ctx.radialGradient(center: c, innerRadius: 0, outerRadius: R,
+                               colors: [rgb(38, 38, 46), rgb(24, 24, 30), rgb(13, 13, 17)],
+                               locations: [0, 0.68, 1])
+
+            // Grooves.
+            ctx.setLineCap(.round)
+            let lineW = max(0.6, R * 0.0022)
+            var r = labelR * 1.04
+            let step = R * 0.0048
+            var i = 0
+            while r < R * 0.988 {
+                let n = fbm(Double(i) * 0.35, octaves: 2, seed: 5)
+                ctx.strokeCircle(center: c, radius: r, width: lineW,
+                                 color: rgb(255, 255, 255, 0.045 + n * 0.075))
+                r += step
+                i += 1
+            }
+            // Wider gaps where one track ends and the next begins.
+            for f in [0.42, 0.57, 0.71, 0.84] as [CGFloat] {
+                let gr = labelR + (R - labelR) * f
+                ctx.strokeCircle(center: c, radius: gr, width: R * 0.010, color: rgb(6, 6, 9, 0.85))
+                ctx.strokeCircle(center: c, radius: gr + R * 0.008, width: lineW,
+                                 color: rgb(255, 255, 255, 0.16))
+            }
+
+            // Two opposing specular sweeps.
+            for angle in [-32.0, 148.0] as [CGFloat] {
+                ctx.withState {
+                    ctx.translateBy(x: c.x, y: c.y)
+                    ctx.rotate(by: angle * .pi / 180)
+                    ctx.axialGradient(from: CGPoint(x: -R, y: 0), to: CGPoint(x: R, y: 0),
+                                      colors: [rgb(255, 255, 255, 0.0), rgb(255, 255, 255, 0.11),
+                                               rgb(255, 255, 255, 0.0)],
+                                      locations: [0.18, 0.5, 0.82])
+                }
+            }
+            // Faint iridescence, the way light splits on vinyl.
+            ctx.withState {
+                ctx.translateBy(x: c.x, y: c.y)
+                ctx.rotate(by: 62 * .pi / 180)
+                ctx.axialGradient(from: CGPoint(x: -R, y: 0), to: CGPoint(x: R, y: 0),
+                                  colors: [rgb(90, 200, 255, 0.0), rgb(120, 220, 255, 0.055),
+                                           rgb(190, 255, 200, 0.045), rgb(255, 190, 140, 0.04),
+                                           rgb(255, 140, 200, 0.0)],
+                                  locations: [0.22, 0.38, 0.5, 0.62, 0.8])
+            }
+        }
+
+        // Outer edge: raised lip.
+        ctx.strokeCircle(center: c, radius: R * 0.995, width: R * 0.010, color: rgb(70, 70, 80, 0.55))
+        ctx.strokeCircle(center: c, radius: R, width: max(1, R * 0.004), color: rgb(0, 0, 0, 0.6))
+
+        // Paper label printed with the cover.
+        ctx.withState {
+            ctx.clipToCircle(center: c, radius: labelR)
+            let box = CGRect(x: c.x - labelR, y: c.y - labelR, width: labelR * 2, height: labelR * 2)
+            ctx.setFillColor(rgb(248, 246, 240))
+            ctx.fill(box)
+            ctx.drawFilling(artwork, in: box)
+            // Ink on paper reads lighter and flatter than a screen.
+            ctx.setFillColor(rgb(255, 253, 246, 0.12))
+            ctx.fill(box)
+            ctx.radialGradient(center: c, innerRadius: labelR * 0.7, outerRadius: labelR,
+                               colors: [rgb(0, 0, 0, 0.0), rgb(0, 0, 0, 0.18)],
+                               locations: [0, 1])
+        }
+        ctx.strokeCircle(center: c, radius: labelR, width: max(1, R * 0.0035), color: rgb(0, 0, 0, 0.35))
+
+        // Spindle.
+        ctx.fillCircle(center: c, radius: R * 0.020, color: rgb(58, 58, 64))
+        ctx.fillCircle(center: c + CGPoint(x: -R * 0.004, y: R * 0.004),
+                       radius: R * 0.012, color: rgb(120, 120, 128))
+    }
+
+    // MARK: Tonearm
+
+    /// The point at `radius` from the platter centre that a pivot-mounted arm of
+    /// length `armLength` can actually reach — real geometry, so the needle sweeps
+    /// on an arc the way it does on a deck.
+    private func stylusPoint(center c: CGPoint, pivot p: CGPoint,
+                             armLength L: CGFloat, radius d: CGFloat) -> CGPoint {
+        let delta = p - c
+        let D = delta.length
+        guard D > 0 else { return c }
+        let a = (d * d - L * L + D * D) / (2 * D)
+        let hSq = d * d - a * a
+        let h = hSq > 0 ? sqrt(hSq) : 0
+        let unit = delta.normalized
+        let base = c + unit * a
+        // Lower-right branch: where a tonearm actually sits.
+        return base - unit.perpendicular * h
+    }
+
+    private func drawTonearm(_ ctx: CGContext, _ s: Scene, options: RenderOptions) {
+        let c = s.platterCenter, R = s.discRadius
+        let pivot = c + CGPoint.polar(R * 1.45, 33)
+        let L = R * 1.20
+
+        let radius: CGFloat = options.parked
+            ? R * 1.12                                              // resting off the record
+            : R * CGFloat(lerp(0.93, 0.40, clamp01(options.progress)))
+        let tip = stylusPoint(center: c, pivot: pivot, armLength: L, radius: radius)
+
+        let v = tip - pivot
+        let dir = v.normalized
+        let perp = dir.perpendicular
+        let tube = R * 0.040
+
+        // Gentle S-bend, as on a real arm tube.
+        let path = CGMutablePath()
+        path.move(to: pivot)
+        path.addCurve(to: tip - dir * (R * 0.13),
+                      control1: pivot + v * 0.30 + perp * (L * 0.10),
+                      control2: pivot + v * 0.76 - perp * (L * 0.045))
+
+        // Arm shadow on the record.
+        ctx.withState {
+            ctx.setShadow(offset: CGSize(width: R * 0.022, height: -R * 0.040),
+                          blur: R * 0.032, color: rgb(0, 0, 0, 0.50))
+            ctx.setStrokeColor(rgb(0, 0, 0, 0.9))
+            ctx.setLineWidth(tube)
+            ctx.setLineCap(.round)
+            ctx.addPath(path)
+            ctx.strokePath()
+        }
+
+        // Chrome tube. The highlight has to run *along* the tube, so light each
+        // short segment across its own width rather than the arm's overall axis.
+        let chrome = [rgb(74, 78, 84), rgb(168, 175, 183), rgb(250, 251, 252),
+                      rgb(186, 192, 199), rgb(108, 113, 120), rgb(58, 61, 66)]
+        let stops: [CGFloat] = [0, 0.14, 0.34, 0.60, 0.86, 1]
+        let curve = bezierPoints(pivot,
+                                 pivot + v * 0.30 + perp * (L * 0.10),
+                                 pivot + v * 0.76 - perp * (L * 0.045),
+                                 tip - dir * (R * 0.13), steps: 48)
+        for i in 0..<(curve.count - 1) {
+            let a = curve[i], b = curve[i + 1]
+            let segPerp = (b - a).perpendicular.normalized
+            let mid = (a + b) * 0.5
+            ctx.withState {
+                let seg = CGMutablePath()
+                seg.move(to: a)
+                seg.addLine(to: b)
+                ctx.addPath(seg)
+                ctx.setLineWidth(tube)
+                ctx.setLineCap(.round)
+                ctx.replacePathWithStrokedPath()
+                ctx.clip()
+                ctx.axialGradient(from: mid + segPerp * (tube * 0.5),
+                                  to: mid - segPerp * (tube * 0.5),
+                                  colors: chrome, locations: stops)
+            }
+        }
+        // Crisp outline so the tube reads against both the record and the plinth.
+        ctx.withState {
+            ctx.setStrokeColor(rgb(28, 28, 32, 0.35))
+            ctx.setLineWidth(max(1, R * 0.0035))
+            ctx.setLineCap(.round)
+            ctx.addPath(path)
+            ctx.setLineWidth(tube)
+            ctx.replacePathWithStrokedPath()
+            ctx.setLineWidth(max(1, R * 0.0035))
+            ctx.strokePath()
+        }
+
+        drawHeadshell(ctx, at: tip, direction: dir, scale: R)
+        drawPivot(ctx, at: pivot, direction: dir, armLength: L, scale: R)
+    }
+
+    private func drawHeadshell(_ ctx: CGContext, at tip: CGPoint,
+                               direction dir: CGPoint, scale R: CGFloat) {
+        let len = R * 0.285, wide = R * 0.128
+        ctx.withState {
+            ctx.translateBy(x: tip.x, y: tip.y)
+            // Real headshells are offset from the arm tube — that angle is what keeps
+            // the stylus tangent to the groove.
+            ctx.rotate(by: atan2(dir.y, dir.x) - 21 * .pi / 180)
+            let body = CGRect(x: -len * 0.82, y: -wide / 2, width: len, height: wide)
+            let corner = wide * 0.22
+
+            ctx.dropShadow(dx: R * 0.018, dy: -R * 0.030, blur: R * 0.030, alpha: 0.5)
+            ctx.fillRoundedRect(body, radius: corner, color: rgb(190, 194, 199))
+            ctx.clearShadow()
+
+            ctx.withState {
+                ctx.clipToRoundedRect(body, radius: corner)
+                ctx.axialGradient(from: CGPoint(x: 0, y: body.maxY), to: CGPoint(x: 0, y: body.minY),
+                                  colors: [rgb(252, 253, 254), rgb(206, 211, 217),
+                                           rgb(150, 156, 163), rgb(224, 228, 232)],
+                                  locations: [0, 0.42, 0.78, 1])
+                // Perforations.
+                for col in 0..<3 {
+                    for row in 0..<2 {
+                        let cx = body.minX + len * (0.26 + Double(col) * 0.24)
+                        let cy = body.minY + wide * (0.34 + Double(row) * 0.32)
+                        ctx.fillCircle(center: CGPoint(x: cx, y: cy), radius: wide * 0.075,
+                                       color: rgb(70, 74, 80, 0.75))
+                    }
+                }
+            }
+            ctx.strokeCircle(center: CGPoint(x: body.minX + len * 0.86, y: 0), radius: wide * 0.16,
+                             width: R * 0.004, color: rgb(90, 94, 100, 0.6))
+
+            // Cartridge and stylus, meeting the groove.
+            ctx.fillRoundedRect(CGRect(x: -len * 0.05, y: -wide * 0.30,
+                                       width: len * 0.20, height: wide * 0.60),
+                                radius: wide * 0.10, color: rgb(38, 38, 44))
+            ctx.setFillColor(rgb(20, 20, 24))
+            ctx.fill(CGRect(x: len * 0.10, y: -wide * 0.06, width: len * 0.10, height: wide * 0.12))
+        }
+    }
+
+    private func drawPivot(_ ctx: CGContext, at pivot: CGPoint, direction dir: CGPoint,
+                          armLength L: CGFloat, scale R: CGFloat) {
+        // Counterweight sits behind the pivot, opposite the headshell.
+        let back = dir * -1
+        let cwCenter = pivot + back * (L * 0.26)
+        ctx.withState {
+            ctx.translateBy(x: cwCenter.x, y: cwCenter.y)
+            ctx.rotate(by: atan2(back.y, back.x))
+            let cw = CGRect(x: -L * 0.15, y: -R * 0.088, width: L * 0.30, height: R * 0.176)
+
+            // Stub of tube joining pivot to weight.
+            ctx.setFillColor(rgb(150, 156, 163))
+            ctx.fill(CGRect(x: -L * 0.28, y: -R * 0.028, width: L * 0.28, height: R * 0.056))
+
+            ctx.dropShadow(dx: R * 0.015, dy: -R * 0.028, blur: R * 0.035, alpha: 0.45)
+            ctx.fillRoundedRect(cw, radius: R * 0.05, color: rgb(60, 60, 66))
+            ctx.clearShadow()
+            ctx.withState {
+                ctx.clipToRoundedRect(cw, radius: R * 0.05)
+                ctx.axialGradient(from: CGPoint(x: 0, y: cw.maxY), to: CGPoint(x: 0, y: cw.minY),
+                                  colors: [rgb(248, 249, 250), rgb(180, 185, 191),
+                                           rgb(78, 82, 88), rgb(206, 210, 215)],
+                                  locations: [0, 0.38, 0.80, 1])
+                for i in 0..<2 {
+                    let x = cw.minX + cw.width * (0.34 + Double(i) * 0.30)
+                    ctx.setFillColor(rgb(40, 42, 46, 0.20))
+                    ctx.fill(CGRect(x: x, y: cw.minY, width: R * 0.005, height: cw.height))
+                }
+            }
+        }
+
+        // Pivot housing.
+        ctx.withState {
+            ctx.dropShadow(dx: R * 0.018, dy: -R * 0.032, blur: R * 0.040, alpha: 0.5)
+            ctx.fillCircle(center: pivot, radius: R * 0.145, color: rgb(26, 26, 30))
+        }
+        ctx.withState {
+            ctx.clipToCircle(center: pivot, radius: R * 0.145)
+            ctx.axialGradient(from: CGPoint(x: pivot.x, y: pivot.y + R * 0.145),
+                              to: CGPoint(x: pivot.x, y: pivot.y - R * 0.145),
+                              colors: [rgb(90, 92, 98), rgb(30, 30, 36), rgb(12, 12, 16)],
+                              locations: [0, 0.5, 1])
+        }
+        ctx.strokeCircle(center: pivot, radius: R * 0.145, width: R * 0.008, color: rgb(0, 0, 0, 0.5))
+        ctx.fillCircle(center: pivot, radius: R * 0.082, color: rgb(58, 58, 64))
+        ctx.withState {
+            ctx.clipToCircle(center: pivot, radius: R * 0.082)
+            ctx.axialGradient(from: CGPoint(x: pivot.x, y: pivot.y + R * 0.082),
+                              to: CGPoint(x: pivot.x, y: pivot.y - R * 0.082),
+                              colors: [rgb(236, 238, 241), rgb(140, 145, 152), rgb(70, 74, 80)],
+                              locations: [0, 0.55, 1])
+        }
+        ctx.fillCircle(center: pivot, radius: R * 0.020, color: rgb(30, 30, 34, 0.8))
+    }
+
+    // MARK: Speed knob + badge
+
+    private func drawControls(_ ctx: CGContext, _ s: Scene) {
+        let p = s.plinth
+        let knobR = p.width * 0.059
+        let knob = CGPoint(x: p.maxX - p.width * 0.097, y: p.minY + p.height * 0.235)
+
+        ctx.withState {
+            ctx.dropShadow(dx: knobR * 0.14, dy: -knobR * 0.22, blur: knobR * 0.40, alpha: 0.45)
+            ctx.fillCircle(center: knob, radius: knobR, color: rgb(150, 116, 68))
+        }
+        ctx.withState {
+            ctx.clipToCircle(center: knob, radius: knobR)
+            ctx.radialGradient(center: knob + CGPoint(x: -knobR * 0.35, y: knobR * 0.35),
+                               innerRadius: 0, outerRadius: knobR * 1.8,
+                               colors: [rgb(214, 182, 130), rgb(166, 130, 78), rgb(104, 76, 40)],
+                               locations: [0, 0.55, 1])
+            // Brushed metal.
+            for i in 0..<28 {
+                let a = Double(i) / 28 * .pi * 2
+                ctx.setStrokeColor(rgb(255, 245, 220, 0.035))
+                ctx.setLineWidth(max(1, knobR * 0.03))
+                ctx.move(to: knob + CGPoint.polar(knobR * 0.28, CGFloat(a * 180 / .pi)))
+                ctx.addLine(to: knob + CGPoint.polar(knobR, CGFloat(a * 180 / .pi)))
+                ctx.strokePath()
+            }
+        }
+        ctx.strokeCircle(center: knob, radius: knobR * 0.985, width: knobR * 0.05,
+                         color: rgb(70, 48, 22, 0.55))
+        // Position indicator, pointing at 33⅓.
+        ctx.withState {
+            ctx.setStrokeColor(rgb(48, 32, 14, 0.75))
+            ctx.setLineWidth(knobR * 0.09)
+            ctx.setLineCap(.round)
+            ctx.move(to: knob + CGPoint.polar(knobR * 0.20, 128))
+            ctx.addLine(to: knob + CGPoint.polar(knobR * 0.78, 128))
+            ctx.strokePath()
+        }
+        for (angle, label) in [(CGFloat(146), "33"), (CGFloat(38), "45")] {
+            let at = knob + CGPoint.polar(knobR * 1.42, angle)
+            ctx.drawText(label, centeredAt: at, size: knobR * 0.36, weight: .medium,
+                         color: rgb(112, 100, 82, 0.85), kern: knobR * 0.02)
+        }
+
+        // Maker's badge.
+        let badge = CGRect(x: p.minX + p.width * 0.043,
+                           y: p.minY + p.height * 0.035,
+                           width: p.width * 0.145, height: p.height * 0.030)
+        ctx.withState {
+            ctx.dropShadow(dx: 0, dy: -badge.height * 0.12, blur: badge.height * 0.30, alpha: 0.35)
+            ctx.fillRoundedRect(badge, radius: badge.height * 0.18, color: rgb(40, 40, 44))
+        }
+        ctx.withState {
+            ctx.clipToRoundedRect(badge, radius: badge.height * 0.18)
+            ctx.axialGradient(from: CGPoint(x: 0, y: badge.maxY), to: CGPoint(x: 0, y: badge.minY),
+                              colors: [rgb(255, 255, 255, 0.14), rgb(0, 0, 0, 0.18)],
+                              locations: [0, 1])
+        }
+        ctx.drawText("VINYL FOR MAC", centeredAt: CGPoint(x: badge.midX, y: badge.midY),
+                     size: badge.height * 0.44, weight: .semibold,
+                     color: rgb(236, 234, 230, 0.92), kern: badge.height * 0.09)
+    }
+}

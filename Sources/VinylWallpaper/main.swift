@@ -1,0 +1,408 @@
+import AppKit
+import ServiceManagement
+
+/// Set VINYL_DEBUG=1 to trace the poll/render loop on stderr.
+let debugLogging = ProcessInfo.processInfo.environment["VINYL_DEBUG"] == "1"
+
+func dlog(_ message: @autoclosure () -> String) {
+    guard debugLogging else { return }
+    FileHandle.standardError.write(Data("[vinyl] \(message())\n".utf8))
+}
+
+/// One display we're drawing to. Captured as plain values so nothing touches an
+/// NSScreen off the main thread (and so screen identity survives reconfiguration).
+private struct Target {
+    var id: String
+    var pixelSize: CGSize
+    var scale: CGFloat
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let spotify = SpotifyClient()
+    private let artwork = ArtworkLoader()
+    private let renderer = VinylRenderer()
+    private let wallpaper = WallpaperSetter()
+
+    private var statusItem: NSStatusItem!
+    private var timer: Timer?
+    private var stages: [String: DesktopStage] = [:]
+
+    private let renderQueue = DispatchQueue(label: "io.vinylwallpaper.render", qos: .userInitiated)
+    private var generation = 0
+
+    private var nowPlaying: NowPlaying?
+    private var sceneKey = ""          // artwork + display geometry
+    private var armKey = ""            // needle position + parked state
+    private var warnedAboutPermission = false
+    /// False after "Restore previous wallpaper": we stay out of the way until asked back.
+    private var isActive = true
+
+    /// Steps the needle takes across a side. Coarse on purpose — each step redraws
+    /// the arm layer.
+    private let needleSteps = 24
+
+    private var followNeedle: Bool {
+        get { UserDefaults.standard.object(forKey: "followNeedle") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "followNeedle") }
+    }
+
+    private var spinEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "spinRecord") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "spinRecord") }
+    }
+
+    // MARK: Lifecycle
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        wallpaper.captureOriginalsIfNeeded()
+        buildStatusItem()
+        syncStages()
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(displaysChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displaysChanged),
+            name: NSWorkspace.didWakeNotification, object: nil)
+
+        spotify.requestPermission()
+
+        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+        timer?.tolerance = 0.5
+        tick()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        stages.values.forEach { $0.hide() }
+    }
+
+    // MARK: Displays
+
+    private func targets() -> [Target] {
+        NSScreen.screens.map {
+            Target(id: $0.vinylID, pixelSize: $0.pixelSize, scale: $0.backingScaleFactor)
+        }
+    }
+
+    private func syncStages() {
+        guard spinEnabled else {
+            stages.values.forEach { $0.hide() }
+            stages.removeAll()
+            return
+        }
+        var live = Set<String>()
+        for screen in NSScreen.screens {
+            live.insert(screen.vinylID)
+            if let stage = stages[screen.vinylID] {
+                stage.reposition(to: screen)
+            } else {
+                stages[screen.vinylID] = DesktopStage(screen: screen)
+                dlog("stage created for display \(screen.vinylID)")
+            }
+        }
+        for (id, stage) in stages where !live.contains(id) {
+            stage.hide()
+            stages.removeValue(forKey: id)
+        }
+    }
+
+    @objc private func displaysChanged() {
+        syncStages()
+        sceneKey = ""
+        armKey = ""
+        tick()
+    }
+
+    // MARK: Poll loop
+
+    private func tick() {
+        guard isActive else { return }
+        let state = spotify.fetch()
+
+        if spotify.permissionDenied {
+            if !warnedAboutPermission {
+                warnedAboutPermission = true
+                rebuildMenu()
+                presentPermissionAlert()
+            }
+            return
+        }
+
+        guard case .track(let np) = state else {
+            dlog("state: \(state)")
+            if nowPlaying != nil { nowPlaying = nil; rebuildMenu() }
+            stages.values.forEach { $0.setSpinning(false) }
+            return
+        }
+
+        let trackChanged = nowPlaying?.trackID != np.trackID
+        nowPlaying = np
+        if trackChanged { rebuildMenu() }
+
+        // The record turns whenever the music is playing.
+        stages.values.forEach { $0.setSpinning(np.isPlaying) }
+
+        let list = targets()
+        let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
+            .joined(separator: ",")
+
+        let newSceneKey = "\(np.artworkURL)|\(geometry)"
+        let bucket = followNeedle && np.isPlaying ? Int(np.progress * Double(needleSteps)) : 0
+        let newArmKey = "\(np.isPlaying)|\(bucket)|\(followNeedle)|\(geometry)"
+
+        if newSceneKey != sceneKey {
+            dlog("scene: \(np.title) — \(np.artist)")
+            sceneKey = newSceneKey
+            armKey = newArmKey
+            rebuildScene(np, targets: list, progress: needleProgress(bucket))
+        } else if newArmKey != armKey {
+            dlog("needle: bucket \(bucket) playing=\(np.isPlaying)")
+            armKey = newArmKey
+            rebuildArm(targets: list, progress: needleProgress(bucket), parked: !np.isPlaying)
+        }
+    }
+
+    private func needleProgress(_ bucket: Int) -> Double {
+        followNeedle ? (Double(bucket) + 0.5) / Double(needleSteps) : 0.12
+    }
+
+    // MARK: Rendering
+
+    private func rebuildScene(_ np: NowPlaying, targets list: [Target], progress: Double) {
+        generation += 1
+        let gen = generation
+        let url = np.artworkURL
+        let parked = !np.isPlaying
+
+        renderQueue.async { [weak self] in
+            guard let self, let cover = self.artwork.load(url) else {
+                dlog("artwork load failed")
+                return
+            }
+
+            for target in list {
+                let options = RenderOptions(pixelSize: target.pixelSize,
+                                            progress: progress, parked: parked)
+                guard let layers = self.renderer.renderLayers(artwork: cover, options: options),
+                      let flat = self.renderer.render(artwork: cover, options: options)
+                else { continue }
+
+                DispatchQueue.main.async {
+                    guard gen == self.generation else { return }
+                    self.stages[target.id]?.setScene(layers, scale: target.scale)
+                    // Also leave a still frame as the real desktop picture, so the
+                    // scene survives quitting the app.
+                    if let screen = NSScreen.screens.first(where: { $0.vinylID == target.id }) {
+                        self.wallpaper.apply(flat, to: screen)
+                    }
+                    dlog("applied scene for \(target.id)")
+                }
+            }
+        }
+    }
+
+    private func rebuildArm(targets list: [Target], progress: Double, parked: Bool) {
+        generation += 1
+        let gen = generation
+
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            for target in list {
+                let options = RenderOptions(pixelSize: target.pixelSize,
+                                            progress: progress, parked: parked)
+                guard let arm = self.renderer.renderArm(options: options) else { continue }
+                DispatchQueue.main.async {
+                    guard gen == self.generation else { return }
+                    self.stages[target.id]?.setArm(arm.image, frame: arm.frame, scale: target.scale)
+                }
+            }
+        }
+    }
+
+    // MARK: Menu bar
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "opticaldisc",
+                                   accessibilityDescription: "Vinyl Wallpaper")
+            button.image?.isTemplate = true
+        }
+        statusItem.menu = NSMenu()
+        statusItem.menu?.delegate = self
+        rebuildMenu()
+    }
+
+    private func rebuildMenu() {
+        guard let menu = statusItem.menu else { return }
+        menu.removeAllItems()
+
+        if spotify.permissionDenied {
+            let warn = NSMenuItem(title: "Allow control of Spotify…",
+                                  action: #selector(openAutomationSettings), keyEquivalent: "")
+            warn.target = self
+            menu.addItem(warn)
+            menu.addItem(NSMenuItem(title: "Then quit and reopen Vinyl Wallpaper.",
+                                    action: nil, keyEquivalent: ""))
+        } else if let np = nowPlaying {
+            let title = NSMenuItem(title: np.title, action: nil, keyEquivalent: "")
+            title.attributedTitle = NSAttributedString(string: np.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+            menu.addItem(title)
+            menu.addItem(NSMenuItem(title: "\(np.artist) — \(np.album)", action: nil, keyEquivalent: ""))
+            if !np.isPlaying {
+                menu.addItem(NSMenuItem(title: "Paused", action: nil, keyEquivalent: ""))
+            }
+        } else if spotify.isSpotifyRunning {
+            menu.addItem(NSMenuItem(title: "Nothing playing", action: nil, keyEquivalent: ""))
+        } else {
+            menu.addItem(NSMenuItem(title: "Spotify isn’t running", action: nil, keyEquivalent: ""))
+        }
+
+        menu.addItem(.separator())
+
+        let spin = NSMenuItem(title: "Spin the record", action: #selector(toggleSpin), keyEquivalent: "")
+        spin.target = self
+        spin.state = spinEnabled ? .on : .off
+        spin.toolTip = "Turn the record at 33⅓ rpm on a live desktop layer"
+        menu.addItem(spin)
+
+        let needle = NSMenuItem(title: "Follow the needle",
+                                action: #selector(toggleNeedle), keyEquivalent: "")
+        needle.target = self
+        needle.state = followNeedle ? .on : .off
+        needle.toolTip = "Track the tonearm inward as the song plays"
+        menu.addItem(needle)
+
+        let refresh = NSMenuItem(title: "Redraw now", action: #selector(forceRedraw), keyEquivalent: "r")
+        refresh.target = self
+        menu.addItem(refresh)
+
+        let login = NSMenuItem(title: "Open at Login",
+                               action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        login.target = self
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(login)
+
+        let restore = isActive
+            ? NSMenuItem(title: "Restore previous wallpaper",
+                         action: #selector(restoreWallpaper), keyEquivalent: "")
+            : NSMenuItem(title: "Put the record back on",
+                         action: #selector(resumeWallpaper), keyEquivalent: "")
+        restore.target = self
+        menu.addItem(restore)
+
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Vinyl Wallpaper", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+    }
+
+    @objc private func toggleSpin() {
+        spinEnabled.toggle()
+        syncStages()
+        rebuildMenu()
+        forceRedraw()
+    }
+
+    @objc private func toggleNeedle() {
+        followNeedle.toggle()
+        rebuildMenu()
+        forceRedraw()
+    }
+
+    @objc private func forceRedraw() {
+        isActive = true
+        if stages.isEmpty { syncStages() }
+        sceneKey = ""
+        armKey = ""
+        tick()
+    }
+
+    @objc private func restoreWallpaper() {
+        isActive = false
+        generation += 1                 // drop anything mid-render
+        stages.values.forEach { $0.hide() }
+        stages.removeAll()
+        wallpaper.restoreOriginals()
+        rebuildMenu()
+    }
+
+    @objc private func resumeWallpaper() {
+        forceRedraw()
+        rebuildMenu()
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't change the login item"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+        rebuildMenu()
+    }
+
+    @objc private func openAutomationSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    private func presentPermissionAlert() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Vinyl Wallpaper needs permission to read Spotify"
+        alert.informativeText = """
+        macOS blocked the request. Open Privacy & Security → Automation, \
+        enable Spotify under Vinyl Wallpaper, then reopen the app.
+        """
+        alert.addButton(withTitle: "Open Settings")
+        alert.addButton(withTitle: "Later")
+        if alert.runModal() == .alertFirstButtonReturn { openAutomationSettings() }
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) { rebuildMenu() }
+}
+
+// Offline preview, for iterating on the artwork without touching the desktop:
+//   VinylWallpaper --preview <cover url or path> <out.png> [width] [height] [progress|parked]
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
+    let args = CommandLine.arguments
+    let out = URL(fileURLWithPath: args[3])
+    let width = args.count > 4 ? Double(args[4]) ?? 3024 : 3024
+    let height = args.count > 5 ? Double(args[5]) ?? 1964 : 1964
+    let mode = args.count > 6 ? args[6] : "0.2"
+
+    guard let cover = ArtworkLoader().load(args[2]) else {
+        FileHandle.standardError.write(Data("could not load cover: \(args[2])\n".utf8))
+        exit(1)
+    }
+    let options = RenderOptions(pixelSize: CGSize(width: width, height: height),
+                                progress: Double(mode) ?? 0, parked: mode == "parked")
+    guard let image = VinylRenderer().render(artwork: cover, options: options),
+          let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil)
+    else { exit(1) }
+    CGImageDestinationAddImage(dest, image, nil)
+    CGImageDestinationFinalize(dest)
+    print(out.path)
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
