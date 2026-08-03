@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let artwork = ArtworkLoader()
     private let renderer = VinylRenderer()
     private let wallpaper = WallpaperSetter()
+    private let panel = ControlPanel()
 
     private var statusItem: NSStatusItem!
     private var timer: Timer?
@@ -65,13 +66,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(displaysChanged),
             name: NSWorkspace.didWakeNotification, object: nil)
 
+        wirePanel()
         spotify.requestPermission()
+
+        // First ever launch: show the panel, otherwise a menu-bar-only app with a full
+        // menu bar looks like nothing happened.
+        if !UserDefaults.standard.bool(forKey: "hasShownPanel") {
+            UserDefaults.standard.set(true, forKey: "hasShownPanel")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.panel.show()
+            }
+        }
 
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.tick()
         }
         timer?.tolerance = 0.5
         tick()
+    }
+
+    /// Re-opening from Finder, Spotlight or the Dock brings the panel up.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        panel.show()
+        return true
+    }
+
+    private func wirePanel() {
+        let s = panel.state
+        s.spin = spinEnabled
+        s.needle = followNeedle
+        s.launchAtLogin = SMAppService.mainApp.status == .enabled
+        s.onSpin = { [weak self] on in
+            guard let self, on != self.spinEnabled else { return }
+            self.toggleSpin()
+        }
+        s.onNeedle = { [weak self] on in
+            guard let self, on != self.followNeedle else { return }
+            self.toggleNeedle()
+        }
+        s.onLaunchAtLogin = { [weak self] want in self?.setLaunchAtLogin(want) }
+        s.onRedraw = { [weak self] in self?.forceRedraw() }
+        s.onToggleActive = { [weak self] in
+            guard let self else { return }
+            if self.isActive { self.restoreWallpaper() } else { self.resumeWallpaper() }
+        }
+        s.onQuit = { NSApp.terminate(nil) }
+    }
+
+    private func syncPanel() {
+        let s = panel.state
+        s.spin = spinEnabled
+        s.needle = followNeedle
+        s.launchAtLogin = SMAppService.mainApp.status == .enabled
+        s.active = isActive
+        if let np = nowPlaying {
+            s.title = np.title
+            s.subtitle = "\(np.artist) — \(np.album)"
+            s.playing = np.isPlaying
+        } else {
+            s.title = spotify.isSpotifyRunning ? "Nothing playing" : "Spotify isn't running"
+            s.subtitle = ""
+            s.playing = false
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -198,6 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if let screen = NSScreen.screens.first(where: { $0.vinylID == target.id }) {
                         self.wallpaper.apply(flat, to: screen)
                     }
+                    self.panel.state.cover = NSImage(cgImage: cover,
+                                                     size: NSSize(width: 300, height: 300))
                     dlog("applied scene for \(target.id)")
                 }
             }
@@ -237,6 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func rebuildMenu() {
+        syncPanel()
         guard let menu = statusItem.menu else { return }
         menu.removeAllItems()
 
@@ -263,6 +322,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         menu.addItem(.separator())
+
+        let openPanel = NSMenuItem(title: "Controls…", action: #selector(showPanel), keyEquivalent: ",")
+        openPanel.target = self
+        menu.addItem(openPanel)
 
         let spin = NSMenuItem(title: "Spin the record", action: #selector(toggleSpin), keyEquivalent: "")
         spin.target = self
@@ -301,6 +364,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quit)
     }
 
+    @objc private func showPanel() { panel.show() }
+
     @objc private func toggleSpin() {
         spinEnabled.toggle()
         syncStages()
@@ -337,8 +402,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleLaunchAtLogin() {
+        setLaunchAtLogin(SMAppService.mainApp.status != .enabled)
+    }
+
+    /// Idempotent on purpose: only touches the login item when the requested state
+    /// differs from reality, so a spurious callback can't silently register us.
+    private func setLaunchAtLogin(_ want: Bool) {
+        let enabled = SMAppService.mainApp.status == .enabled
+        guard want != enabled else { return }
         do {
-            if SMAppService.mainApp.status == .enabled {
+            if enabled {
                 try SMAppService.mainApp.unregister()
             } else {
                 try SMAppService.mainApp.register()
@@ -375,6 +448,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) { rebuildMenu() }
+}
+
+// Writes an .iconset directory for iconutil. Used by build.sh.
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--iconset" {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let renderer = VinylRenderer()
+    // (point size, scale) pairs iconutil expects.
+    let variants: [(Int, Int)] = [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1),
+                                  (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)]
+    for (points, scale) in variants {
+        guard let image = renderer.renderIcon(side: points * scale) else { exit(1) }
+        let suffix = scale == 2 ? "@2x" : ""
+        let out = dir.appendingPathComponent("icon_\(points)x\(points)\(suffix).png")
+        guard let dest = CGImageDestinationCreateWithURL(
+            out as CFURL, "public.png" as CFString, 1, nil) else { exit(1) }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+    print(dir.path)
+    exit(0)
 }
 
 // Offline preview, for iterating on the artwork without touching the desktop:

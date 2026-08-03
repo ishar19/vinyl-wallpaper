@@ -168,6 +168,45 @@ struct VinylRenderer {
         return (image, frame)
     }
 
+    /// The app icon: a record on a linen plinth, drawn at whatever size is asked for
+    /// rather than downscaled, so the small sizes stay crisp.
+    func renderIcon(side: Int) -> CGImage? {
+        guard let ctx = transparentContext(width: side, height: side) else { return nil }
+        let s = Double(side)
+        let plate = CGRect(x: s * 0.055, y: s * 0.055, width: s * 0.89, height: s * 0.89)
+        let radius = plate.width * 0.225
+
+        ctx.withState {
+            ctx.dropShadow(dx: 0, dy: -s * 0.012, blur: s * 0.030, alpha: 0.28)
+            ctx.fillRoundedRect(plate, radius: radius, color: rgb(232, 228, 218))
+        }
+        ctx.withState {
+            ctx.clipToRoundedRect(plate, radius: radius)
+            if side >= 128, let weave = Self.linenTile {
+                ctx.withState {
+                    ctx.setAlpha(0.5)
+                    ctx.draw(weave, in: CGRect(x: plate.minX, y: plate.minY,
+                                               width: 256, height: 256), byTiling: true)
+                }
+            }
+            ctx.axialGradient(from: CGPoint(x: plate.minX, y: plate.maxY),
+                              to: CGPoint(x: plate.maxX, y: plate.minY),
+                              colors: [rgb(255, 255, 255, 0.55), rgb(255, 255, 255, 0.0),
+                                       rgb(90, 76, 58, 0.10), rgb(90, 76, 58, 0.26)],
+                              locations: [0, 0.40, 0.76, 1])
+        }
+
+        let c = CGPoint(x: plate.midX, y: plate.midY)
+        let R = plate.width * 0.385
+        ctx.fillCircle(center: c, radius: R * 1.055, color: rgb(198, 192, 180))
+        ctx.withState {
+            ctx.dropShadow(dx: R * 0.02, dy: -R * 0.05, blur: R * 0.09, alpha: 0.45)
+            ctx.fillCircle(center: c, radius: R, color: rgb(17, 17, 21))
+        }
+        drawDisc(ctx, center: c, radius: R, artwork: nil)
+        return ctx.makeImage()
+    }
+
     private func transparentContext(width: Int, height: Int) -> CGContext? {
         let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                             bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -396,7 +435,7 @@ struct VinylRenderer {
     }
 
     private func drawDisc(_ ctx: CGContext, center c: CGPoint, radius R: CGFloat,
-                          artwork: CGImage) {
+                          artwork: CGImage?) {
         let labelR = R * 0.30
         ctx.fillCircle(center: c, radius: R, color: rgb(17, 17, 21))
 
@@ -412,7 +451,9 @@ struct VinylRenderer {
             ctx.setLineCap(.round)
             let lineW = max(0.6, R * 0.0022)
             var r = labelR * 1.04
-            let step = R * 0.0048
+            // Below ~1.5px pitch the grooves blur into a flat grey, which is what the
+            // record would look like at icon sizes.
+            let step = max(R * 0.0048, 1.5)
             var i = 0
             while r < R * 0.988 {
                 let n = fbm(Double(i) * 0.35, octaves: 2, seed: 5)
@@ -462,7 +503,14 @@ struct VinylRenderer {
             let box = CGRect(x: c.x - labelR, y: c.y - labelR, width: labelR * 2, height: labelR * 2)
             ctx.setFillColor(rgb(248, 246, 240))
             ctx.fill(box)
-            ctx.drawFilling(artwork, in: box)
+            if let artwork {
+                ctx.drawFilling(artwork, in: box)
+            } else {
+                // No cover to print — used by the app icon.
+                ctx.radialGradient(center: c, innerRadius: 0, outerRadius: labelR,
+                                   colors: [rgb(233, 160, 74), rgb(206, 116, 44), rgb(166, 82, 28)],
+                                   locations: [0, 0.6, 1])
+            }
             // Ink on paper reads lighter and flatter than a screen.
             ctx.setFillColor(rgb(255, 253, 246, 0.12))
             ctx.fill(box)

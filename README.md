@@ -12,17 +12,31 @@ falling through the blinds, the grooves, the chrome on the arm. No image assets.
 ## Build and run
 
 ```sh
-./build.sh          # compiles and assembles VinylWallpaper.app
-open VinylWallpaper.app
+./build.sh                            # compiles and assembles VinylWallpaper.app
+cp -R VinylWallpaper.app /Applications/
+open -a VinylWallpaper
 ```
+
+Or grab the DMG from [Releases](../../releases) and drag it to Applications.
 
 Requires macOS 13+ and Swift 6 (Xcode command line tools). On first launch macOS asks
 for permission to control Spotify — that's how the app reads the current track. If you
 miss the prompt, the menu offers a shortcut to **Privacy & Security → Automation**.
 
-The app has no Dock icon. Look for the ⏺ disc in the menu bar.
+## Finding it once it's running
 
-## Menu
+It's a menu-bar app, so there's no Dock icon while it works — look for the ⏺ disc icon
+in the menu bar.
+
+**If the disc isn't there, your menu bar is full.** macOS silently hides overflow status
+items behind the notch, and tools like Raycast hide them deliberately. So the app also
+has a small control window with the same options: **open the app again** from Finder,
+Spotlight or the Dock and the panel comes up. It appears by itself on first launch, and
+the app takes a temporary Dock icon while it's open so you can switch back to it.
+
+## Controls
+
+Available in both the menu bar and the panel:
 
 | Item | What it does |
 | --- | --- |
@@ -78,5 +92,8 @@ Render a frame to a PNG without touching the desktop:
 #                                                                     w    h    progress
 ./.build/release/VinylWallpaper --preview cover.jpg out.png 3024 1964 parked
 ```
+
+The app icon is drawn by the same code — `build.sh` runs the binary's `--iconset` mode
+and pipes the result through `iconutil`, so there are no image assets in the repo at all.
 
 `VINYL_DEBUG=1` traces the poll/render loop on stderr.

@@ -1,0 +1,145 @@
+import AppKit
+import SwiftUI
+
+/// Everything the panel shows and the callbacks it fires. The delegate owns the
+/// behaviour; this just carries state across the SwiftUI boundary.
+final class PanelState: ObservableObject {
+    @Published var title = "Nothing playing"
+    @Published var subtitle = ""
+    @Published var cover: NSImage?
+    @Published var playing = false
+    @Published var spin = true
+    @Published var needle = true
+    @Published var launchAtLogin = false
+    @Published var active = true
+
+    var onSpin: (Bool) -> Void = { _ in }
+    var onNeedle: (Bool) -> Void = { _ in }
+    var onLaunchAtLogin: (Bool) -> Void = { _ in }
+    var onRedraw: () -> Void = {}
+    var onToggleActive: () -> Void = {}
+    var onQuit: () -> Void = {}
+}
+
+/// A small window with the same controls as the menu bar — the way in when the menu
+/// bar is full and macOS has hidden the status item.
+final class ControlPanel: NSObject, NSWindowDelegate {
+    let state = PanelState()
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 430),
+                styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Vinyl Wallpaper"
+            window.isMovableByWindowBackground = true
+            let host = NSHostingView(rootView: PanelView(state: state))
+            window.setContentSize(host.fittingSize)
+            window.contentView = host
+            window.delegate = self
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.window = window
+        }
+        // Give ourselves a Dock icon while the panel is up, so it can be switched to.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // Back to a menu-bar-only app.
+        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
+    }
+}
+
+private struct PanelView: View {
+    @ObservedObject var state: PanelState
+
+    var body: some View {
+        VStack(spacing: 16) {
+            artwork
+
+            VStack(spacing: 3) {
+                Text(state.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                if !state.subtitle.isEmpty {
+                    Text(state.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                // Bindings that notify on write, rather than onChange — that spelling
+                // differs between macOS 13 and 14.
+                Toggle("Spin the record", isOn: binding(\.spin, state.onSpin))
+                Toggle("Follow the needle", isOn: binding(\.needle, state.onNeedle))
+                Toggle("Open at Login", isOn: binding(\.launchAtLogin, state.onLaunchAtLogin))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(spacing: 8) {
+                Button("Redraw now") { state.onRedraw() }
+                    .frame(maxWidth: .infinity)
+                Button(state.active ? "Restore previous wallpaper" : "Put the record back on") {
+                    state.onToggleActive()
+                }
+                .frame(maxWidth: .infinity)
+                Button("Quit Vinyl Wallpaper") { state.onQuit() }
+                    .frame(maxWidth: .infinity)
+            }
+
+            Text("Also lives in the menu bar — if you can't see the disc icon there, "
+                 + "your menu bar is full.")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(EdgeInsets(top: 18, leading: 20, bottom: 16, trailing: 20))
+        .frame(width: 320)
+    }
+
+    private func binding(_ key: ReferenceWritableKeyPath<PanelState, Bool>,
+                         _ notify: @escaping (Bool) -> Void) -> Binding<Bool> {
+        Binding(get: { state[keyPath: key] },
+                set: { state[keyPath: key] = $0; notify($0) })
+    }
+
+    private var artwork: some View {
+        ZStack {
+            if let cover = state.cover {
+                Image(nsImage: cover)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle().fill(.quaternary)
+                Image(systemName: "opticaldisc")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 150, height: 150)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: state.playing ? "play.fill" : "pause.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(5)
+                .background(.black.opacity(0.55), in: Circle())
+                .padding(6)
+        }
+    }
+}
