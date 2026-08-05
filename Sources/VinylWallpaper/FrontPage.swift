@@ -116,16 +116,14 @@ extension VinylRenderer {
         }
 
         let margin = w * 0.055
-        // Masthead: heavy rule, name, thin rule — the standard nameplate sandwich.
-        rule(h - h * 0.030, hair * 4.5, margin)
-        ctx.drawText("THE VINYL TIMES", centeredAt: CGPoint(x: w / 2, y: h - h * 0.058),
-                     size: h * 0.033, weight: .black, color: inkColor,
+        // Masthead: heavy rule, name, thin rule — the standard nameplate sandwich. Kept
+        // tight against the top edge because the strip below it belongs to the lyric line;
+        // a dateline here sat exactly on top of it.
+        rule(h - h * 0.020, hair * 4.5, margin)
+        ctx.drawText("THE VINYL TIMES", centeredAt: CGPoint(x: w / 2, y: h - h * 0.044),
+                     size: h * 0.030, weight: .black, color: inkColor,
                      kern: h * 0.0016, maxWidth: w * 0.7, serif: true)
-        rule(h - h * 0.082, hair * 1.6, margin)
-        ctx.drawText("LATE EDITION · ONE SIDE AT A TIME · 33⅓ RPM",
-                     centeredAt: CGPoint(x: w / 2, y: h - h * 0.097),
-                     size: h * 0.0125, weight: .medium, color: faint,
-                     kern: h * 0.0012, maxWidth: w * 0.6, serif: true)
+        rule(h - h * 0.066, hair * 1.6, margin)
 
         // Headline and byline sit below the photograph, as a caption would. Left-aligned
         // deliberately: the Dock lives in the centre of the bottom edge.
@@ -138,6 +136,11 @@ extension VinylRenderer {
                      centeredAt: CGPoint(x: margin, y: base - h * 0.040),
                      size: h * 0.0185, weight: .semibold, color: faint,
                      maxWidth: w * 0.4, serif: true, align: .left)
+        // Dateline relocated down here, out of the lyric line's strip.
+        ctx.drawText("LATE EDITION · ONE SIDE AT A TIME · 33⅓ RPM",
+                     centeredAt: CGPoint(x: margin, y: base - h * 0.068),
+                     size: h * 0.0115, weight: .medium, color: faint,
+                     kern: h * 0.0010, maxWidth: w * 0.44, serif: true, align: .left)
         ctx.withState {
             ctx.setStrokeColor(inkColor)
             ctx.setLineWidth(hair * 2.4)

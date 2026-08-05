@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lyricsTrackID = ""
     private var shownLyricIndex: Int??      // nil = nothing shown yet
     private var lyricTimer: Timer?
+    private var lastRenderedTheme: Theme?
 
     /// Steps the needle takes across a side. Coarse on purpose — each step redraws the
     /// arm layer. Much coarser for flat-composite themes, where there is no arm layer and
@@ -257,6 +258,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
             .joined(separator: ",")
 
+        // Tracked separately from sceneKey: a theme switch should dissolve, but a display
+        // reconfiguration also changes sceneKey and shouldn't.
+        let themeChanged = lastRenderedTheme != nil && lastRenderedTheme != theme
+        lastRenderedTheme = theme
+
         var newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(geometry)"
         if theme.compositesFlat {
             // No separate arm layer to update, so the needle position is part of the scene.
@@ -269,8 +275,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dlog("scene: \(np.title) — \(np.artist)")
             sceneKey = newSceneKey
             armKey = newArmKey
+            // Dissolve whenever the whole scene is replaced — a new record or a new
+            // background. Geometry-driven rebuilds cut straight, since a display change
+            // isn't something to animate.
             rebuildScene(np, targets: list, progress: needleProgress(bucket),
-                         cue: trackChanged)
+                         cue: trackChanged, dissolve: trackChanged || themeChanged)
         } else if theme.armRotates {
             // Rotation only — no bitmap work at all while a side plays.
             sweepArm(np, targets: list)
@@ -382,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Rendering
 
     private func rebuildScene(_ np: NowPlaying, targets list: [Target], progress: Double,
-                              cue: Bool = false) {
+                              cue: Bool = false, dissolve: Bool = false) {
         generation += 1
         let gen = generation
         let url = np.artworkURL
@@ -410,7 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 DispatchQueue.main.async {
                     guard gen == self.generation else { return }
-                    self.stages[target.id]?.setScene(layers, scale: target.scale)
+                    self.stages[target.id]?.setScene(layers, scale: target.scale,
+                                                     dissolve: dissolve)
                     if theme.armRotates, let stage = self.stages[target.id] {
                         let live = self.followNeedle ? self.livePosition(np) : 0.12
                         let start = self.renderer.armRotation(pixelSize: target.pixelSize,

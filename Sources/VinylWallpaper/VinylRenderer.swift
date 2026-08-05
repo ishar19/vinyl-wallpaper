@@ -336,13 +336,16 @@ struct VinylRenderer {
         let haloNext = darkInk ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.70)
                                : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.60)
 
+        let mono = theme.lyricFace == .mono
+        let serif = theme.lyricFace == .serif
+
         ctx.withState {
             ctx.setShadow(offset: CGSize(width: 0, height: darkInk ? 0 : -bodySize * 0.05),
                           blur: bodySize * 0.50, color: halo)
             ctx.drawText(current, centeredAt: CGPoint(x: centerX, y: currentY),
-                         size: bodySize, weight: .semibold,
-                         color: mainColor, kern: bodySize * 0.005,
-                         maxWidth: frame.width * 0.78)
+                         size: bodySize, weight: serif ? .bold : .semibold,
+                         color: mainColor, kern: bodySize * (mono ? 0.0 : 0.005),
+                         maxWidth: frame.width * 0.78, monospaced: mono, serif: serif)
         }
         if let next {
             ctx.withState {
@@ -350,7 +353,8 @@ struct VinylRenderer {
                               blur: nextSize * 0.50, color: haloNext)
                 ctx.drawText(next, centeredAt: CGPoint(x: centerX, y: nextY),
                              size: nextSize, weight: .medium,
-                             color: nextColor, maxWidth: frame.width * 0.72)
+                             color: nextColor, maxWidth: frame.width * 0.72,
+                             monospaced: mono, serif: serif)
             }
         }
 
