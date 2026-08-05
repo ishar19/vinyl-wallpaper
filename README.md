@@ -16,8 +16,9 @@ deck as a technical drawing; **Ambient**, where the cover itself, blurred out, b
 whole room; **Noir**, a silver-gelatin photograph of the scene under venetian blinds;
 **Terminal**, the scene resolved into monospace glyphs on a phosphor tube; **Marble**,
 polished stone and brass — the one light theme; **Stained glass**, a leaded window whose
-panes take the album's colours; and **Front page**, the scene screened into newsprint with
-the album set as a headline.
+panes take the album's colours; **Front page**, the scene screened into newsprint with
+the album set as a headline; **Classic Mac**, one bit per pixel; and **Synthwave**, a neon
+grid.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -60,7 +61,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Sweep the tonearm inward continuously as the track plays, with a lift-and-drop cue on each new record. |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), *Noir* (monochrome, under blinds), *Terminal* (ASCII on a phosphor tube), *Marble* (polished stone and brass, light), *Stained glass* (leaded window), or *Front page* (newsprint). |
+| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), *Noir* (monochrome, under blinds), *Terminal* (ASCII on a phosphor tube), *Marble* (polished stone and brass, light), *Stained glass* (leaded window), *Front page* (newsprint), *Classic Mac* (1-bit dither), or *Synthwave* (neon grid). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -134,6 +135,21 @@ static record was the worse trade. (Terminal genuinely can't do this — rotated
 smear into unreadable marks.) The tonearm keeps the redraw path so its screen stays locked
 to the paper. Its desk is near-white — the wood desk screened
 to a flat 50% grey and left the black type with nothing to sit against.
+
+**Classic Mac** (`MacBits.swift`) is one bit per pixel with no greys at all — tone comes
+entirely from an ordered 4×4 Bayer matrix, as the original did it. Two things make it work.
+Its desk is flat 50% grey, which under an ordered dither resolves to an exact checkerboard —
+the old desktop pattern, for free, with no special-case code. And pixels are thresholded per
+*block* rather than individually, so it reads as an enlarged low-resolution screen; dithering
+per pixel at retina density just averages back into smooth grey and the whole point is lost.
+The grid is phased in scene coordinates so it lines up across layers, which is what lets the
+record keep spinning.
+
+**Synthwave** is a flat neon grid rather than a receding one: the scene looks straight down at
+a desk, so a perspective horizon fights it. Grid lines are measured as distance to the nearest
+*multiple* of the cell — measuring from cell centres, as the first attempt did, puts the lines
+in the gaps and inverts them — and each has a hard core plus a wide halo, which is what makes
+a line read as emissive rather than drawn.
 
 **Terminal** (`Terminal.swift`) resolves the whole scene into monospace glyphs. The
 per-cell average comes free: drawing the scene into a 150×52 bitmap *is* the box filter.

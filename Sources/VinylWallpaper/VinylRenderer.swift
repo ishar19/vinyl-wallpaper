@@ -153,6 +153,10 @@ struct VinylRenderer {
         drawControls(ctx, scene, options: options)
 
         guard let flat = ctx.makeImage() else { return nil }
+        if options.theme.isOneBit {
+            return macDither(flat, sceneOrigin: .zero,
+                             sceneHeight: options.pixelSize.height) ?? flat
+        }
         if options.theme.isLeadedGlass {
             guard let leaded = glassify(flat, accent: options.accent,
                                         lightFrom: CGPoint(x: 0.34, y: 0.74)) else { return flat }
@@ -432,6 +436,29 @@ struct VinylRenderer {
             }
             themeOverlay = renderGlassLattice(pixelSize: options.pixelSize)
 
+        case .macBits:
+            let height = options.pixelSize.height
+            guard let dBackdrop = macDither(backdrop, sceneOrigin: .zero,
+                                           sceneHeight: height) else { return nil }
+            let dRecord = treat(record, recordFrame) {
+                macDither($0, sceneOrigin: recordFrame.origin, sceneHeight: height)
+            }
+            let dArm = treat(arm, armFrame) {
+                macDither($0, sceneOrigin: armFrame.origin, sceneHeight: height)
+            }
+            backdrop = dBackdrop; record = dRecord; arm = dArm
+            reels = reels.map { reel in
+                var out = reel
+                let origin = CGPoint(x: reel.center.x - reel.side / 2,
+                                     y: reel.center.y - reel.side / 2)
+                if let dithered = macDither(reel.image, sceneOrigin: origin,
+                                            sceneHeight: height) { out.image = dithered }
+                return out
+            }
+            if let glass = mediumOverlay {
+                mediumOverlay = macDither(glass, sceneOrigin: .zero, sceneHeight: height)
+            }
+
         case .noir:
             guard let tBackdrop = noirTone(backdrop) else { return nil }
             let tRecord = treat(record, recordFrame) { noirTone($0) }
@@ -686,6 +713,18 @@ struct VinylRenderer {
             drawNoirDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         case .marble:
             drawMarbleDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
+        case .macBits:
+            // Flat 50% grey. Under an ordered dither that becomes an exact checkerboard —
+            // which is precisely the old desktop pattern, for free.
+            for y in 0..<h {
+                let row = px + y * bytesPerRow
+                for x in 0..<w {
+                    let o = row + x * 4
+                    o[0] = 128; o[1] = 128; o[2] = 128; o[3] = 255
+                }
+            }
+        case .synthwave:
+            drawSynthDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow, scene: scene)
         case .midnight:
             drawMidnightDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow,
                              scene: scene, accent: options.accent)
@@ -970,6 +1009,77 @@ struct VinylRenderer {
                 o[0] = UInt8(min(max(r + grain, 0), 255))
                 o[1] = UInt8(min(max(g + grain, 0), 255))
                 o[2] = UInt8(min(max(b + grain, 0), 255))
+                o[3] = 255
+            }
+        }
+    }
+
+    /// A neon grid seen flat. A receding perspective grid would fight the scene, which is
+    /// drawn looking straight down at a desk — so the horizon is dropped and the grid stays
+    /// planar, with the glow doing the synthwave work instead.
+    private func drawSynthDesk(into px: UnsafeMutablePointer<UInt8>,
+                               width w: Int, height h: Int, bytesPerRow: Int, scene: Scene) {
+        let fw = Double(w), fh = Double(h)
+        let aspect = fw / fh
+        let cell = fh * 0.052
+        let lineWidth = max(1.1, fh * 0.0013)
+        let magenta = (r: 244.0, g: 42.0, b: 172.0)
+        let cyan = (r: 86.0, g: 240.0, b: 248.0)
+
+        let glowX = scene.platterCenter.x / fw
+        let glowY = scene.platterCenter.y / fh
+
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh
+            let fy = Double(y)
+            let row = px + y * bytesPerRow
+
+            // Distance to the nearest horizontal rule. Measuring from the nearest *multiple*
+            // of the cell is the whole trick — measuring from cell centres, as the first
+            // attempt did, puts the lines in the gaps and inverts them.
+            let gy = abs(fy - (fy / cell).rounded() * cell)
+            let ruleY = 1 - smoothstep(lineWidth * 0.5, lineWidth * 1.8, gy)
+            let haloY = pow(1 - clamp01(gy / (cell * 0.38)), 3.0)
+
+            for x in 0..<w {
+                let u = Double(x) / fw
+                let fx = Double(x)
+                let gx = abs(fx - (fx / cell).rounded() * cell)
+                let ruleX = 1 - smoothstep(lineWidth * 0.5, lineWidth * 1.8, gx)
+                let haloX = pow(1 - clamp01(gx / (cell * 0.38)), 3.0)
+
+                // Deep indigo ground with magenta gathering toward the top.
+                let sky = pow(clamp01(v), 1.9)
+                var r = 10 + magenta.r * sky * 0.13
+                var g = 5 + magenta.g * sky * 0.05
+                var b = 24 + magenta.b * sky * 0.17
+
+                // Emissive grid: a hard core plus a wide halo, which is what makes a line
+                // read as glowing rather than drawn.
+                let core = max(ruleX, ruleY)
+                let halo = max(haloX, haloY)
+                r += cyan.r * (core * 0.72 + halo * 0.16)
+                g += cyan.g * (core * 0.72 + halo * 0.16)
+                b += cyan.b * (core * 0.72 + halo * 0.16)
+
+                // The deck sits in its own pool of magenta light.
+                let dx = (u - glowX) * aspect, dy = v - glowY
+                let glow = pow(1 - clamp01(sqrt(dx * dx + dy * dy) / 0.95), 2.2)
+                r += magenta.r * glow * 0.30
+                g += magenta.g * glow * 0.08
+                b += magenta.b * glow * 0.24
+
+                // Scanlines.
+                if Int(fy) % 3 == 0 { r *= 0.78; g *= 0.78; b *= 0.78 }
+
+                let vx = (u - 0.5) * 2, vy = (v - 0.5) * 2
+                let fade = 1 - 0.50 * smoothstep(0.52, 1.38, sqrt(vx * vx * 0.9 + vy * vy))
+                r *= fade; g *= fade; b *= fade
+
+                let o = row + x * 4
+                o[0] = UInt8(min(max(r, 0), 255))
+                o[1] = UInt8(min(max(g, 0), 255))
+                o[2] = UInt8(min(max(b, 0), 255))
                 o[3] = 255
             }
         }

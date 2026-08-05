@@ -12,6 +12,8 @@ enum Theme: String, CaseIterable {
     case marble
     case glass
     case frontPage
+    case macBits
+    case synthwave
 
     var displayName: String {
         switch self {
@@ -25,6 +27,8 @@ enum Theme: String, CaseIterable {
         case .marble: return "Marble"
         case .glass: return "Stained glass"
         case .frontPage: return "Front page"
+        case .macBits: return "Classic Mac"
+        case .synthwave: return "Synthwave"
         }
     }
 
@@ -33,8 +37,8 @@ enum Theme: String, CaseIterable {
     /// that way and came out as sparse glyphs where the deck should be brightest.
     var isDark: Bool {
         switch self {
-        case .walnut, .noir, .terminal, .marble, .frontPage: return false
-        case .midnight, .webs, .blueprint, .ambient, .glass: return true
+        case .walnut, .noir, .terminal, .marble, .frontPage, .macBits: return false
+        case .midnight, .webs, .blueprint, .ambient, .glass, .synthwave: return true
         }
     }
 
@@ -47,6 +51,7 @@ enum Theme: String, CaseIterable {
         switch self {
         case .webs: return Accent(r: 226, g: 40, b: 48)
         case .marble: return Accent(r: 198, g: 150, b: 76)   // brass
+        case .synthwave: return Accent(r: 92, g: 236, b: 244) // neon cyan
         case .blueprint: return Accent(r: 150, g: 200, b: 250)
         default: return nil
         }
@@ -62,6 +67,9 @@ enum Theme: String, CaseIterable {
 
     /// Quantised into lightness bands with lead along the boundaries.
     var isLeadedGlass: Bool { self == .glass }
+
+    /// One bit per pixel, tone carried by an ordered dither.
+    var isOneBit: Bool { self == .macBits }
 
     /// Terminal resolves the scene into glyphs, which cannot survive being rotated as a
     /// bitmap — so it composites flat, with the tonearm baked in and no spinning layer.
