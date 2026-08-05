@@ -119,6 +119,25 @@ struct VinylRenderer {
         drawControls(ctx, scene, options: options)
 
         guard let flat = ctx.makeImage() else { return nil }
+        if options.theme.isLeadedGlass {
+            guard let leaded = glassify(flat, accent: options.accent,
+                                        lightFrom: CGPoint(x: 0.34, y: 0.74)) else { return flat }
+            guard let lattice = renderGlassLattice(pixelSize: options.pixelSize),
+                  let out = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                  CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return leaded }
+            let full = CGRect(origin: .zero, size: options.pixelSize)
+            out.draw(leaded, in: full)
+            out.draw(lattice, in: full)
+            return out.makeImage() ?? leaded
+        }
+        if options.theme == .frontPage {
+            return renderFrontPage(scene: flat, pixelSize: options.pixelSize,
+                                   album: options.album, artist: options.artist) ?? flat
+        }
         if options.theme.compositesFlat {
             return renderTerminal(scene: flat, pixelSize: options.pixelSize) ?? flat
         }
@@ -231,6 +250,16 @@ struct VinylRenderer {
         }
         guard let arm = armCtx.makeImage() else { return nil }
 
+        if options.theme.isLeadedGlass {
+            let light = CGPoint(x: 0.34, y: 0.74)
+            guard let gBackdrop = glassify(backdrop, accent: options.accent, lightFrom: light),
+                  let gRecord = glassify(record, accent: options.accent, lightFrom: light),
+                  let gArm = glassify(arm, accent: options.accent, lightFrom: light)
+            else { return nil }
+            return SceneLayers(backdrop: gBackdrop, record: gRecord, recordFrame: discRect,
+                               arm: gArm, armFrame: armRect,
+                               overlay: renderGlassLattice(pixelSize: options.pixelSize))
+        }
         if options.theme.isMonochrome {
             guard let tonedBackdrop = noirTone(backdrop),
                   let tonedRecord = noirTone(record),
@@ -456,6 +485,10 @@ struct VinylRenderer {
         switch options.theme {
         case .walnut, .terminal:
             drawWoodDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
+        case .frontPage:
+            drawPaperDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
+        case .glass:
+            drawGlassDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         case .noir:
             drawNoirDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         case .marble:
@@ -749,6 +782,55 @@ struct VinylRenderer {
         }
     }
 
+    /// Near-white ground for Front page. The wood desk halftoned to about 50% dot
+    /// coverage, i.e. flat mid-grey across the whole sheet, which left the black type with
+    /// no contrast to sit against. A newspaper page is mostly bare paper with the
+    /// photograph as the dark element, so the desk *is* the paper here.
+    private func drawPaperDesk(into px: UnsafeMutablePointer<UInt8>,
+                               width w: Int, height h: Int, bytesPerRow: Int) {
+        let fw = Double(w), fh = Double(h)
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh
+            let row = px + y * bytesPerRow
+            for x in 0..<w {
+                let u = Double(x) / fw
+                // Just enough variation to keep the screen from being perfectly empty.
+                let tone = 246.0 - fbm2(u * 2.2, v * 2.2, octaves: 2, seed: 29) * 12
+                let o = row + x * 4
+                let level = UInt8(min(max(tone, 0), 255))
+                o[0] = level; o[1] = level; o[2] = level; o[3] = 255
+            }
+        }
+    }
+
+    /// Source material for the leaded-glass pass: a smooth, low-frequency colour field
+    /// with no fine texture at all. Quantising this yields a handful of large organic
+    /// panes; quantising the wood desk yielded scribbles, because every grain streak is a
+    /// band boundary.
+    private func drawGlassDesk(into px: UnsafeMutablePointer<UInt8>,
+                               width w: Int, height h: Int, bytesPerRow: Int) {
+        let fw = Double(w), fh = Double(h)
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh
+            let row = px + y * bytesPerRow
+            for x in 0..<w {
+                let u = Double(x) / fw
+                let sx = u * 2.1 * (fw / fh), sy = v * 2.1
+                // Two low-frequency fields only — enough to make pane shapes wander,
+                // nothing fine enough to fragment them.
+                let a = fbm2(sx, sy, octaves: 2, seed: 3)
+                let b = fbm2(sx * 1.6 + 9, sy * 1.6 - 4, octaves: 2, seed: 17)
+                let level = 70 + a * 150 + b * 40
+                let warm = 26 * b
+                let o = row + x * 4
+                o[0] = UInt8(min(max(level + warm, 0), 255))
+                o[1] = UInt8(min(max(level * 0.86, 0), 255))
+                o[2] = UInt8(min(max(level * 0.72 + 24 * a, 0), 255))
+                o[3] = 255
+            }
+        }
+    }
+
     /// A plain surface for Noir. The wood desk's strong vertical grain fought the
     /// diagonal blind bars — two competing directional textures read as curtains — so this
     /// stays deliberately smooth and lets the lighting pass supply all the drama.
@@ -1029,7 +1111,10 @@ struct VinylRenderer {
                              byTiling: true)
                 }
             }
-            if dark {
+            if options.theme.isLeadedGlass {
+                // Flat: any gradient here gets sliced into diagonal bands by the glass
+                // quantiser, and the plinth stops reading as one object.
+            } else if dark {
                 // A cool sheen off the top-left, plus a hint of the cover's colour.
                 ctx.axialGradient(from: CGPoint(x: p.minX, y: p.maxY),
                                   to: CGPoint(x: p.maxX, y: p.minY),
@@ -1118,18 +1203,27 @@ struct VinylRenderer {
 
             // Base: slightly domed black. Lifted on the dark theme, or the disc merges
             // into the plinth behind it.
-            ctx.radialGradient(center: c, innerRadius: 0, outerRadius: R,
-                               colors: dark ? [rgb(54, 54, 64), rgb(34, 34, 42), rgb(20, 20, 26)]
-                                            : [rgb(38, 38, 46), rgb(24, 24, 30), rgb(13, 13, 17)],
-                               locations: [0, 0.68, 1])
+            if options.theme.isLeadedGlass {
+                ctx.setFillColor(rgb(28, 28, 34))
+                ctx.fill(CGRect(x: c.x - R, y: c.y - R, width: R * 2, height: R * 2))
+            } else {
+                ctx.radialGradient(center: c, innerRadius: 0, outerRadius: R,
+                                   colors: dark ? [rgb(54, 54, 64), rgb(34, 34, 42), rgb(20, 20, 26)]
+                                                : [rgb(38, 38, 46), rgb(24, 24, 30), rgb(13, 13, 17)],
+                                   locations: [0, 0.68, 1])
+            }
 
             // Grooves.
             ctx.setLineCap(.round)
             let lineW = max(0.6, R * 0.0022)
             var r = labelR * 1.04
             // Below ~1.5px pitch the grooves blur into a flat grey, which is what the
-            // record would look like at icon sizes.
-            let step = max(R * 0.0048, 1.5)
+            // record would look like at icon sizes. Glass needs far coarser bands: at the
+            // normal pitch every groove boundary falls inside the lead's reach and the
+            // whole disc turns solid black.
+            let step = options.theme.isLeadedGlass
+                ? max(R * 0.055, 6)
+                : max(R * 0.0048, 1.5)
             var i = 0
             while r < R * 0.988 {
                 let n = fbm(Double(i) * 0.35, octaves: 2, seed: 5)
@@ -1147,8 +1241,9 @@ struct VinylRenderer {
                                  color: rgb(255, 255, 255, 0.16))
             }
 
-            // Two opposing specular sweeps.
-            for angle in [-32.0, 148.0] as [CGFloat] {
+            // Two opposing specular sweeps. Skipped for glass, where they would be
+            // quantised into slashes across the disc instead of reading as sheen.
+            for angle in (options.theme.isLeadedGlass ? [] : [-32.0, 148.0]) as [CGFloat] {
                 ctx.withState {
                     ctx.translateBy(x: c.x, y: c.y)
                     ctx.rotate(by: angle * .pi / 180)
@@ -1171,7 +1266,7 @@ struct VinylRenderer {
                 }
             }
             // Faint iridescence, the way light splits on vinyl.
-            ctx.withState {
+            if !options.theme.isLeadedGlass { ctx.withState {
                 ctx.translateBy(x: c.x, y: c.y)
                 ctx.rotate(by: 62 * .pi / 180)
                 ctx.axialGradient(from: CGPoint(x: -R, y: 0), to: CGPoint(x: R, y: 0),
@@ -1179,7 +1274,7 @@ struct VinylRenderer {
                                            rgb(190, 255, 200, 0.045), rgb(255, 190, 140, 0.04),
                                            rgb(255, 140, 200, 0.0)],
                                   locations: [0.22, 0.38, 0.5, 0.62, 0.8])
-            }
+            } }
         }
 
         // Outer edge: raised lip.

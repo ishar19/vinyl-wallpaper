@@ -165,12 +165,16 @@ extension CGContext {
     /// truncation — a long lyric should get smaller, not lose its ending.
     func drawText(_ string: String, centeredAt point: CGPoint, size: CGFloat,
                   weight: NSFont.Weight = .regular, color: CGColor, kern: CGFloat = 0,
-                  maxWidth: CGFloat? = nil, monospaced: Bool = false,
+                  maxWidth: CGFloat? = nil, monospaced: Bool = false, serif: Bool = false,
                   align: TextAlign = .center) {
         func makeLine(_ text: String, _ pointSize: CGFloat) -> CTLine {
-            let font = monospaced
+            var font = monospaced
                 ? NSFont.monospacedSystemFont(ofSize: pointSize, weight: weight)
                 : NSFont.systemFont(ofSize: pointSize, weight: weight)
+            if serif, let descriptor = font.fontDescriptor.withDesign(.serif),
+               let serifFont = NSFont(descriptor: descriptor, size: pointSize) {
+                font = serifFont
+            }
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: NSColor(cgColor: color) ?? .white,

@@ -10,6 +10,8 @@ enum Theme: String, CaseIterable {
     case noir
     case terminal
     case marble
+    case glass
+    case frontPage
 
     var displayName: String {
         switch self {
@@ -21,6 +23,8 @@ enum Theme: String, CaseIterable {
         case .noir: return "Noir"
         case .terminal: return "Terminal"
         case .marble: return "Marble"
+        case .glass: return "Stained glass"
+        case .frontPage: return "Front page"
         }
     }
 
@@ -29,14 +33,14 @@ enum Theme: String, CaseIterable {
     /// that way and came out as sparse glyphs where the deck should be brightest.
     var isDark: Bool {
         switch self {
-        case .walnut, .noir, .terminal, .marble: return false
-        case .midnight, .webs, .blueprint, .ambient: return true
+        case .walnut, .noir, .terminal, .marble, .frontPage: return false
+        case .midnight, .webs, .blueprint, .ambient, .glass: return true
         }
     }
 
     /// Midnight borrows the cover's colour; Webs commits to its own comic palette,
     /// because the point of it is the palette.
-    var derivesAccentFromArtwork: Bool { self == .midnight || self == .ambient }
+    var derivesAccentFromArtwork: Bool { self == .midnight || self == .ambient || self == .glass }
 
     /// Fixed accent for themes that don't sample the artwork.
     var fixedAccent: Accent? {
@@ -56,9 +60,15 @@ enum Theme: String, CaseIterable {
     /// lighting pass over the top.
     var isMonochrome: Bool { self == .noir }
 
+    /// Quantised into lightness bands with lead along the boundaries.
+    var isLeadedGlass: Bool { self == .glass }
+
     /// Terminal resolves the scene into glyphs, which cannot survive being rotated as a
     /// bitmap — so it composites flat, with the tonearm baked in and no spinning layer.
-    var compositesFlat: Bool { self == .terminal }
+    /// A halftone screen belongs to the paper, not to the objects on it — if the dots
+    /// turned with the record the screen angle would spin, which no press does. So Front
+    /// page composites flat for the same reason Terminal does.
+    var compositesFlat: Bool { self == .terminal || self == .frontPage }
 
     /// The only light theme, so it's the only one where white lyric type would vanish.
     var prefersDarkText: Bool { self == .marble }
@@ -69,7 +79,7 @@ enum Theme: String, CaseIterable {
     /// around with it. Terminal has no arm layer at all.
     var armRotates: Bool {
         switch self {
-        case .blueprint, .terminal: return false
+        case .blueprint, .terminal, .frontPage: return false
         default: return true
         }
     }

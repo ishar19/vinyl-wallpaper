@@ -14,8 +14,10 @@ colour of whatever's playing, the way Spotify's now-playing view takes its gradi
 the artwork; **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs; **Blueprint**, the
 deck as a technical drawing; **Ambient**, where the cover itself, blurred out, becomes the
 whole room; **Noir**, a silver-gelatin photograph of the scene under venetian blinds;
-**Terminal**, the scene resolved into monospace glyphs on a phosphor tube; and **Marble**,
-polished stone and brass — the one light theme.
+**Terminal**, the scene resolved into monospace glyphs on a phosphor tube; **Marble**,
+polished stone and brass — the one light theme; **Stained glass**, a leaded window whose
+panes take the album's colours; and **Front page**, the scene screened into newsprint with
+the album set as a headline.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -54,7 +56,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Sweep the tonearm inward continuously as the track plays, with a lift-and-drop cue on each new record. |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), *Noir* (monochrome, under blinds), *Terminal* (ASCII on a phosphor tube), or *Marble* (polished stone and brass, light). |
+| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), *Noir* (monochrome, under blinds), *Terminal* (ASCII on a phosphor tube), *Marble* (polished stone and brass, light), *Stained glass* (leaded window), or *Front page* (newsprint). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -95,6 +97,34 @@ catenary droop is the whole difference between a web and a dartboard — with sp
 and lengths jittered from a fixed hash, and deliberately unequal corners, because four
 matching webs read as wallpaper repeat instead of something spun in the room. It uses no
 Marvel artwork: webs, halftone and a comic palette are the whole recipe.
+
+**Stained glass** (`StainedGlass.swift`) quantises the scene into lightness bands and lays
+lead wherever the band changes, so the leading follows the real shapes — the grooves become
+rings of glass. Getting there took several wrong turns worth recording:
+
+- Banding the wood desk directly turned every grain streak into a boundary, so the "lead"
+  came out as scribbles. Glass gets its own smooth, low-frequency desk instead.
+- Smoothing the scene hard enough to remove that grain also erased the grooves the rings
+  depend on. The disc is drawn with coarse bands for this theme rather than the usual ~130.
+- Inheriting the scene's own hues gave mud; assigning a hue per band gave clashes. Neither
+  was *designed*. The panes now index a small harmonious jewel palette, rotated toward the
+  album's hue so the window still belongs to the record.
+- Posterising alone never reads as glass, because glass is defined by a geometric armature
+  that no amount of quantising a photograph produces. There's a drawn lattice of mullions
+  and transoms on the same overlay layer Noir uses — static, so it doesn't turn with the
+  record.
+- Objects only became legible once their shading was flattened for this theme: gradients
+  and specular sweeps were being sliced into diagonal bands that cut across the plinth and
+  disc, so the turntable stopped reading as a turntable.
+
+**Front page** (`FrontPage.swift`) screens the scene into halftone dots on aged stock, with
+a masthead and the album as a headline. The screen sits at 45° — the angle used for black
+plates because it is least visible to the eye — and dot radius follows the square root of
+darkness, since dot *area* is what carries ink coverage. Type is drawn after the screen and
+stays crisp, as a press sets it solid. It composites flat for the same reason Terminal does:
+a halftone screen belongs to the paper, and dots that turned with the record would mean a
+spinning screen angle, which no press does. Its desk is near-white — the wood desk screened
+to a flat 50% grey and left the black type with nothing to sit against.
 
 **Terminal** (`Terminal.swift`) resolves the whole scene into monospace glyphs. The
 per-cell average comes free: drawing the scene into a 150×52 bitmap *is* the box filter.
