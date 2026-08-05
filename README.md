@@ -121,9 +121,14 @@ rings of glass. Getting there took several wrong turns worth recording:
 a masthead and the album as a headline. The screen sits at 45° — the angle used for black
 plates because it is least visible to the eye — and dot radius follows the square root of
 darkness, since dot *area* is what carries ink coverage. Type is drawn after the screen and
-stays crisp, as a press sets it solid. It composites flat for the same reason Terminal does:
-a halftone screen belongs to the paper, and dots that turned with the record would mean a
-spinning screen angle, which no press does. Its desk is near-white — the wood desk screened
+stays crisp, as a press sets it solid. Each layer is screened separately, phased in
+*scene* coordinates rather than layer coordinates so the dot grid lines up seamlessly across
+backdrop, record and arm instead of restarting at each layer's origin — which means the
+record still spins. Its grid does turn with the platter, which no press does, but a dot is
+rotationally symmetric so only the grid moves and it reads as a turning dotted texture; a
+static record was the worse trade. (Terminal genuinely can't do this — rotated *glyphs*
+smear into unreadable marks.) The tonearm keeps the redraw path so its screen stays locked
+to the paper. Its desk is near-white — the wood desk screened
 to a flat 50% grey and left the black type with nothing to sit against.
 
 **Terminal** (`Terminal.swift`) resolves the whole scene into monospace glyphs. The

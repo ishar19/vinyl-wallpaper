@@ -9,10 +9,18 @@ import CoreGraphics
 /// no printing process does.
 extension VinylRenderer {
 
-    func renderFrontPage(scene source: CGImage, pixelSize: CGSize,
-                         album: String, artist: String) -> CGImage? {
-        let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
-        guard w > 64, h > 64 else { return nil }
+    /// Screens one layer. `sceneOrigin` is where the layer's bottom-left sits in the full
+    /// scene, so the dot grid is phased in *scene* space and lines up seamlessly across
+    /// layers instead of restarting at each layer's own origin.
+    ///
+    /// The record layer is screened too and then rotated with the platter, so its grid turns
+    /// with it. That is not what a press does, but an individual dot is rotationally
+    /// symmetric — only the grid moves — so it reads as a turning dotted texture. A static
+    /// record was the worse trade.
+    func frontPageScreen(_ image: CGImage, sceneOrigin: CGPoint,
+                         sceneHeight: CGFloat) -> CGImage? {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0 else { return nil }
         let bpr = w * 4
         guard let buffer = calloc(h * bpr, 1) else { return nil }
         defer { free(buffer) }
@@ -22,57 +30,70 @@ extension VinylRenderer {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
                                               CGBitmapInfo.byteOrder32Big.rawValue)
         else { return nil }
-        ctx.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
-
-        // Read the scene's luminance out before overwriting the buffer with paper.
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let px = buffer.assumingMemoryBound(to: UInt8.self)
-        var luma = [Float](repeating: 0, count: w * h)
-        for i in 0..<(w * h) {
-            let o = i * 4
-            luma[i] = Float((0.28 * Double(px[o]) + 0.62 * Double(px[o + 1])
-                             + 0.10 * Double(px[o + 2])) / 255)
-        }
 
-        // Halftone: a dot screen rotated to 45°, the angle used for black plates because it
-        // is the least visible to the eye. Dot area tracks ink coverage, so radius goes with
-        // the square root of darkness.
-        let cell = max(5.0, Double(h) * 0.0048)
+        let cell = max(5.0, Double(sceneHeight) * 0.0048)
         let theta = 45.0 * .pi / 180
         let cs = cos(theta), sn = sin(theta)
-        let paper = (r: 236.0, g: 228.0, b: 208.0)
-        let ink = (r: 26.0, g: 24.0, b: 22.0)
 
         for y in 0..<h {
-            let row = px + y * bpr
             for x in 0..<w {
-                let fx = Double(x), fy = Double(y)
+                let o = (y * w + x) * 4
+                let a = Double(px[o + 3])
+                guard a > 8 else { px[o] = 0; px[o+1] = 0; px[o+2] = 0; px[o+3] = 0; continue }
+                let inv = 255 / a
+                let lum = (0.28 * Double(px[o]) * inv + 0.62 * Double(px[o + 1]) * inv
+                           + 0.10 * Double(px[o + 2]) * inv) / 255
+
+                // Phase the screen in scene coordinates, not layer coordinates.
+                let fx = Double(sceneOrigin.x) + Double(x)
+                let fy = Double(sceneOrigin.y) + Double(h - 1 - y)
                 let sx = fx * cs + fy * sn
                 let sy = -fx * sn + fy * cs
-                let dx = sx - (floor(sx / cell) * cell) - cell / 2
-                let dy = sy - (floor(sy / cell) * cell) - cell / 2
+                let dx = sx - floor(sx / cell) * cell - cell / 2
+                let dy = sy - floor(sy / cell) * cell - cell / 2
                 let dist = sqrt(dx * dx + dy * dy)
 
-                let darkness = clamp01(1 - Double(luma[y * w + x]))
-                let radius = cell * 0.66 * sqrt(darkness)
-                // Half a pixel of softness stands in for ink spread on absorbent stock.
+                let radius = cell * 0.66 * sqrt(clamp01(1 - lum))
                 let coverage = 1 - smoothstep(radius - 0.6, radius + 0.6, dist)
 
-                // Aged, uneven stock.
-                let age = fbm2(fx / Double(w) * 3.4, fy / Double(h) * 3.4, octaves: 3, seed: 83)
+                let age = fbm2(fx / 900, fy / 900, octaves: 3, seed: 83)
                 let tooth = (hashToUnit(y &* 7717 &+ x) - 0.5) * 5
-                let pr = paper.r - (0.5 - age) * 16 + tooth
-                let pg = paper.g - (0.5 - age) * 15 + tooth
-                let pb = paper.b - (0.5 - age) * 12 + tooth
+                let pr = 236.0 - (0.5 - age) * 16 + tooth
+                let pg = 228.0 - (0.5 - age) * 15 + tooth
+                let pb = 208.0 - (0.5 - age) * 12 + tooth
 
-                let o = row + x * 4
-                o[0] = UInt8(min(max(lerp(pr, ink.r, coverage), 0), 255))
-                o[1] = UInt8(min(max(lerp(pg, ink.g, coverage), 0), 255))
-                o[2] = UInt8(min(max(lerp(pb, ink.b, coverage), 0), 255))
-                o[3] = 255
+                let pre = a / 255
+                px[o] = UInt8(min(max(lerp(pr, 26, coverage) * pre, 0), 255))
+                px[o + 1] = UInt8(min(max(lerp(pg, 24, coverage) * pre, 0), 255))
+                px[o + 2] = UInt8(min(max(lerp(pb, 22, coverage) * pre, 0), 255))
             }
         }
+        return ctx.makeImage()
+    }
 
-        // Type is line art, not halftone — a press sets it solid, so it stays crisp.
+    /// Masthead and headline, drawn onto an already-screened backdrop.
+    func drawFrontPageFurniture(_ ctx: CGContext, pixelSize: CGSize,
+                                album: String, artist: String) {
+        drawMasthead(ctx, pixelSize: pixelSize, album: album, artist: artist)
+    }
+
+    /// The whole page in one pass, for the still desktop picture. Delegates to the same
+    /// screen the layers use, so the still frame and the live stage can't drift apart.
+    func renderFrontPage(scene source: CGImage, pixelSize: CGSize,
+                         album: String, artist: String) -> CGImage? {
+        let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
+        guard w > 64, h > 64,
+              let screened = frontPageScreen(source, sceneOrigin: .zero,
+                                             sceneHeight: pixelSize.height),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return nil }
+        ctx.draw(screened, in: CGRect(origin: .zero, size: pixelSize))
         drawMasthead(ctx, pixelSize: pixelSize, album: album, artist: artist)
         return ctx.makeImage()
     }

@@ -65,10 +65,7 @@ enum Theme: String, CaseIterable {
 
     /// Terminal resolves the scene into glyphs, which cannot survive being rotated as a
     /// bitmap — so it composites flat, with the tonearm baked in and no spinning layer.
-    /// A halftone screen belongs to the paper, not to the objects on it — if the dots
-    /// turned with the record the screen angle would spin, which no press does. So Front
-    /// page composites flat for the same reason Terminal does.
-    var compositesFlat: Bool { self == .terminal || self == .frontPage }
+    var compositesFlat: Bool { self == .terminal }
 
     /// The only light theme, so it's the only one where white lyric type would vanish.
     var prefersDarkText: Bool { self == .marble }

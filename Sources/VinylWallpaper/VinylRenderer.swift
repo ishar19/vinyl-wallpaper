@@ -250,6 +250,27 @@ struct VinylRenderer {
         }
         guard let arm = armCtx.makeImage() else { return nil }
 
+        if options.theme == .frontPage {
+            guard let sBackdrop = frontPageScreen(backdrop, sceneOrigin: .zero,
+                                                  sceneHeight: options.pixelSize.height),
+                  let sRecord = frontPageScreen(record, sceneOrigin: discRect.origin,
+                                                sceneHeight: options.pixelSize.height),
+                  let sArm = frontPageScreen(arm, sceneOrigin: armRect.origin,
+                                             sceneHeight: options.pixelSize.height),
+                  let plate = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                        bytesPerRow: 0,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                    CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return nil }
+            // The masthead is line art, set on top of the screened backdrop.
+            plate.draw(sBackdrop, in: CGRect(origin: .zero, size: options.pixelSize))
+            drawFrontPageFurniture(plate, pixelSize: options.pixelSize,
+                                   album: options.album, artist: options.artist)
+            guard let pressed = plate.makeImage() else { return nil }
+            return SceneLayers(backdrop: pressed, record: sRecord, recordFrame: discRect,
+                               arm: sArm, armFrame: armRect, overlay: nil)
+        }
         if options.theme.isLeadedGlass {
             let light = CGPoint(x: 0.34, y: 0.74)
             guard let gBackdrop = glassify(backdrop, accent: options.accent, lightFrom: light),
