@@ -205,18 +205,6 @@ a reported position and runs the clock locally, re-anchoring each poll to absorb
 seeks. A 4Hz timer then compares the current line index — arithmetic only, no extra
 AppleScript calls — and re-renders solely when the line actually changes.
 
-**Scene changes cross-dissolve.** A new record or a new background fades in rather than
-cutting. The transitions are added to every layer *before* its contents change and inside a
-single transaction, so the four layers fade in step instead of as four separate fades —
-`setDisableActions` suppresses implicit animations only, so an explicit transition added with
-`add(_:forKey:)` still runs alongside it. Display reconfigurations deliberately cut straight;
-a resolution change isn't something to animate.
-
-**Lyric type follows the theme** (`Theme.lyricFace`): monospace on Blueprint and Terminal,
-where it lines up with the callouts and the glyph grid; a serif on Noir, Marble and Front
-page. `Theme.prefersDarkText` covers the light grounds — Marble *and* Front page, whose
-near-white paper made the default white-on-dark-halo type almost unreadable.
-
 **The tonearm moves by rotation, not redrawing.** The arm layer's `anchorPoint` is pinned
 to the pivot, so animating `transform.rotation.z` sweeps the arm exactly the way a pivoted
 arm actually moves. This is correct rather than approximate: `stylusPoint` solves for a

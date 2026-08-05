@@ -67,23 +67,8 @@ enum Theme: String, CaseIterable {
     /// bitmap — so it composites flat, with the tonearm baked in and no spinning layer.
     var compositesFlat: Bool { self == .terminal }
 
-    /// Light grounds where white lyric type would vanish. Front page belongs here too —
-    /// its paper is near-white, and the default white-on-dark-halo treatment was almost
-    /// unreadable on it.
-    var prefersDarkText: Bool { self == .marble || self == .frontPage }
-
-    /// Lyric type per theme. SF everywhere was a visible inconsistency: it fought the line
-    /// work on Blueprint, sat oddly against Terminal's glyph grid, and clashed with Front
-    /// page's own serif masthead.
-    enum LyricFace { case sans, serif, mono }
-
-    var lyricFace: LyricFace {
-        switch self {
-        case .blueprint, .terminal: return .mono
-        case .noir, .marble, .frontPage: return .serif
-        default: return .sans
-        }
-    }
+    /// The only light theme, so it's the only one where white lyric type would vanish.
+    var prefersDarkText: Bool { self == .marble }
 
     /// Whether the arm layer can be *rotated* to track the groove instead of redrawn.
     /// Blueprint can't: its construction arcs include a circle centred on the platter

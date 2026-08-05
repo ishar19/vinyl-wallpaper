@@ -19,8 +19,6 @@ final class DesktopStage {
     private var spinning = false
     /// Where the arm currently sits, so sweeps can animate from the right place.
     private var armAngle: CGFloat = 0
-    /// False until the first scene lands, so the opening frame doesn't fade up from black.
-    private var hasScene = false
 
     init(screen: NSScreen) {
         screenID = screen.vinylID
@@ -66,23 +64,7 @@ final class DesktopStage {
     }
 
     /// `layers` are in pixels; `scale` converts them to the window's point space.
-    ///
-    /// `dissolve` cross-fades from the outgoing scene. The transitions are added to every
-    /// layer *before* the contents change and inside one transaction, so they run in step
-    /// rather than as four separate fades. `setDisableActions` suppresses implicit
-    /// animations only — an explicit transition added with `add(_:forKey:)` still runs.
-    func setScene(_ layers: VinylRenderer.SceneLayers, scale: CGFloat, dissolve: Bool = false) {
-        if dissolve && hasScene {
-            for layer in [backdropLayer, recordLayer, armLayer, overlayLayer] {
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = 0.62
-                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                layer.add(fade, forKey: "sceneFade")
-            }
-        }
-        hasScene = true
-
+    func setScene(_ layers: VinylRenderer.SceneLayers, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
