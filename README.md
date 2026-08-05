@@ -210,7 +210,12 @@ seeks. A 4Hz timer then compares the current line index — arithmetic only, no 
 AppleScript calls — and re-renders solely when the line actually changes.
 
 **The cassette** (`Cassette.swift`) is a second medium rather than another theme — the
-backgrounds still apply to it. Its reels are the reason it exists: the supply spool empties
+backgrounds still apply to it, which is the whole reason `finish` exists: every theme's
+treatment (screen, glassify, tone) is applied in one place to whatever moving parts the
+medium supplied, so adding a medium can't silently bypass a theme.
+
+*Blueprint is the exception:* its line work is drawn specifically for the turntable, so
+selecting Cassette with Blueprint still shows the deck. Its reels are the reason it exists: the supply spool empties
 into the take-up spool, so the tape itself shows progress more directly than the tonearm can.
 Two details make it convincing. Total tape length is fixed, so the wound *area* is conserved
 between the spools and the radii move as square roots — the supply reel shrinks slowly at

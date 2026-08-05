@@ -263,24 +263,34 @@ struct VinylRenderer {
             }
             drawControls(backdropCtx, scene, options: options)
         }
-        if options.medium == .cassette, !options.theme.drawsAsLineWork {
-            let reels = cassetteLayers(scene, backdropCtx: backdropCtx, artwork: artwork,
-                                       options: options)
-            // The window has to be redrawn now that the reels are known: its inner shadow
-            // and glint belong *above* the spools, which is what the overlay layer is for.
-            guard let base = backdropCtx.makeImage(),
-                  let glassCtx = transparentContext(width: w, height: h) else { return nil }
+        // The cassette contributes its reels and the glass over its window, but must *not*
+        // return here: the theme post-processes below (screen, glassify, tone) have to run
+        // whatever medium is loaded. Returning early was why Front page, Stained glass and
+        // Noir all lost their treatment on cassette.
+        var reels: [Reel] = []
+        var mediumOverlay: CGImage?
+        let onCassette = options.medium == .cassette && !options.theme.drawsAsLineWork
+        if onCassette {
+            reels = cassetteLayers(scene, backdropCtx: backdropCtx, artwork: artwork,
+                                   options: options)
+            guard let glassCtx = transparentContext(width: w, height: h) else { return nil }
             drawCassetteWindow(glassCtx, scene, below: false)
-            guard let glass = glassCtx.makeImage(),
-                  let blank = transparentContext(width: 1, height: 1)?.makeImage()
-            else { return nil }
-            return SceneLayers(backdrop: base, record: blank, recordFrame: .zero,
-                               arm: blank, armFrame: .zero, overlay: glass, reels: reels)
+            mediumOverlay = glassCtx.makeImage()
         }
         guard let backdrop = backdropCtx.makeImage() else { return nil }
 
         // --- the record, drawn centred in its own square canvas ---
-        let discRect = recordFrame(scene)
+        let discRect = onCassette ? .zero : recordFrame(scene)
+        let armRectFinal = onCassette ? CGRect.zero : armFrame(scene)
+        if onCassette {
+            guard let blank = transparentContext(width: 1, height: 1)?.makeImage()
+            else { return nil }
+            return finish(options: options, scene: scene, backdrop: backdrop,
+                          record: blank, recordFrame: discRect,
+                          arm: blank, armFrame: armRectFinal,
+                          reels: reels, mediumOverlay: mediumOverlay)
+        }
+        let _ = armRectFinal
         guard let discCtx = transparentContext(width: Int(discRect.width),
                                               height: Int(discRect.height)) else { return nil }
         // Draw the disc about the frame's true centre, so rotation stays concentric even
@@ -314,48 +324,116 @@ struct VinylRenderer {
         }
         guard let arm = armCtx.makeImage() else { return nil }
 
-        if options.theme == .frontPage {
+        return finish(options: options, scene: scene, backdrop: backdrop,
+                      record: record, recordFrame: discRect,
+                      arm: arm, armFrame: armRect,
+                      reels: reels, mediumOverlay: mediumOverlay)
+    }
+
+    /// Applies the theme's treatment to every moving part, whatever the medium supplied, and
+    /// stacks the medium's own overlay under the theme's. One place, so adding a medium can't
+    /// silently bypass a theme again.
+    private func finish(options: RenderOptions, scene: Scene, backdrop: CGImage,
+                        record: CGImage, recordFrame: CGRect,
+                        arm: CGImage, armFrame: CGRect,
+                        reels: [Reel], mediumOverlay: CGImage?) -> SceneLayers? {
+        var backdrop = backdrop, record = record, arm = arm
+        var reels = reels
+        var mediumOverlay = mediumOverlay
+        var themeOverlay: CGImage?
+
+        /// Applies a treatment to a layer, but leaves placeholders alone. On cassette the
+        /// record and arm are 1x1 stand-ins with zero frames, and `glassify` refuses images
+        /// that small — which aborted the whole scene and left the desktop black.
+        func treat(_ image: CGImage, _ frame: CGRect,
+                   _ transform: (CGImage) -> CGImage?) -> CGImage {
+            guard frame != .zero else { return image }
+            return transform(image) ?? image
+        }
+
+        switch options.theme {
+        case .frontPage:
+            let height = options.pixelSize.height
             guard let sBackdrop = frontPageScreen(backdrop, sceneOrigin: .zero,
-                                                  sceneHeight: options.pixelSize.height),
-                  let sRecord = frontPageScreen(record, sceneOrigin: discRect.origin,
-                                                sceneHeight: options.pixelSize.height),
-                  let sArm = frontPageScreen(arm, sceneOrigin: armRect.origin,
-                                             sceneHeight: options.pixelSize.height),
-                  let plate = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                        bytesPerRow: 0,
-                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
-                                                    CGBitmapInfo.byteOrder32Big.rawValue)
+                                                  sceneHeight: height) else { return nil }
+            let sRecord = treat(record, recordFrame) {
+                frontPageScreen($0, sceneOrigin: recordFrame.origin, sceneHeight: height)
+            }
+            let sArm = treat(arm, armFrame) {
+                frontPageScreen($0, sceneOrigin: armFrame.origin, sceneHeight: height)
+            }
+            // Masthead is line art, set on top of the screened backdrop.
+            guard let plate = transparentContext(width: Int(options.pixelSize.width),
+                                                 height: Int(options.pixelSize.height))
             else { return nil }
-            // The masthead is line art, set on top of the screened backdrop.
             plate.draw(sBackdrop, in: CGRect(origin: .zero, size: options.pixelSize))
             drawFrontPageFurniture(plate, pixelSize: options.pixelSize,
                                    album: options.album, artist: options.artist)
             guard let pressed = plate.makeImage() else { return nil }
-            return SceneLayers(backdrop: pressed, record: sRecord, recordFrame: discRect,
-                               arm: sArm, armFrame: armRect, overlay: nil)
-        }
-        if options.theme.isLeadedGlass {
+            backdrop = pressed; record = sRecord; arm = sArm
+            reels = reels.map { reel in
+                let origin = CGPoint(x: reel.center.x - reel.side / 2,
+                                     y: reel.center.y - reel.side / 2)
+                var out = reel
+                if let screened = frontPageScreen(reel.image, sceneOrigin: origin,
+                                                  sceneHeight: height) { out.image = screened }
+                return out
+            }
+            if let glass = mediumOverlay {
+                mediumOverlay = frontPageScreen(glass, sceneOrigin: .zero, sceneHeight: height)
+            }
+
+        case .glass:
             let light = CGPoint(x: 0.34, y: 0.74)
-            guard let gBackdrop = glassify(backdrop, accent: options.accent, lightFrom: light),
-                  let gRecord = glassify(record, accent: options.accent, lightFrom: light),
-                  let gArm = glassify(arm, accent: options.accent, lightFrom: light)
+            guard let gBackdrop = glassify(backdrop, accent: options.accent, lightFrom: light)
             else { return nil }
-            return SceneLayers(backdrop: gBackdrop, record: gRecord, recordFrame: discRect,
-                               arm: gArm, armFrame: armRect,
-                               overlay: renderGlassLattice(pixelSize: options.pixelSize))
+            let gRecord = treat(record, recordFrame) {
+                glassify($0, accent: options.accent, lightFrom: light)
+            }
+            let gArm = treat(arm, armFrame) {
+                glassify($0, accent: options.accent, lightFrom: light)
+            }
+            backdrop = gBackdrop; record = gRecord; arm = gArm
+            reels = reels.map { reel in
+                var out = reel
+                if let leaded = glassify(reel.image, accent: options.accent,
+                                         lightFrom: light) { out.image = leaded }
+                return out
+            }
+            themeOverlay = renderGlassLattice(pixelSize: options.pixelSize)
+
+        case .noir:
+            guard let tBackdrop = noirTone(backdrop) else { return nil }
+            let tRecord = treat(record, recordFrame) { noirTone($0) }
+            let tArm = treat(arm, armFrame) { noirTone($0) }
+            backdrop = tBackdrop; record = tRecord; arm = tArm
+            reels = reels.map { reel in
+                var out = reel
+                if let toned = noirTone(reel.image) { out.image = toned }
+                return out
+            }
+            if let glass = mediumOverlay { mediumOverlay = noirTone(glass) }
+            themeOverlay = renderNoirLight(pixelSize: options.pixelSize, scene: scene)
+
+        default:
+            break
         }
-        if options.theme.isMonochrome {
-            guard let tonedBackdrop = noirTone(backdrop),
-                  let tonedRecord = noirTone(record),
-                  let tonedArm = noirTone(arm) else { return nil }
-            return SceneLayers(backdrop: tonedBackdrop, record: tonedRecord,
-                               recordFrame: discRect, arm: tonedArm, armFrame: armRect,
-                               overlay: renderNoirLight(pixelSize: options.pixelSize,
-                                                        scene: scene))
+
+        // Both overlays are full-screen and transparent, so they stack: the medium's glass
+        // sits over its own moving parts, and the theme's light or leading sits over
+        // everything.
+        var overlay = mediumOverlay ?? themeOverlay
+        if let mediumOverlay, let themeOverlay,
+           let ctx = transparentContext(width: Int(options.pixelSize.width),
+                                        height: Int(options.pixelSize.height)) {
+            let full = CGRect(origin: .zero, size: options.pixelSize)
+            ctx.draw(mediumOverlay, in: full)
+            ctx.draw(themeOverlay, in: full)
+            overlay = ctx.makeImage()
         }
-        return SceneLayers(backdrop: backdrop, record: record, recordFrame: discRect,
-                           arm: arm, armFrame: armRect, overlay: nil)
+
+        return SceneLayers(backdrop: backdrop, record: record, recordFrame: recordFrame,
+                           arm: arm, armFrame: armFrame, overlay: overlay, reels: reels)
     }
 
     /// Renders the current lyric line (and a dimmer preview of the next) into the empty

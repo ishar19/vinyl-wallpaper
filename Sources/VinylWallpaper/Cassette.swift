@@ -255,6 +255,18 @@ extension VinylRenderer {
                                        rgb(0, 0, 0, 0.22)],
                               locations: [0, 0.45, 1])
         }
+        // A radial splice mark from hub to edge. Without something asymmetric the wound
+        // tape is a set of concentric bands, and concentric bands look identical while they
+        // turn — which is exactly what happened under Stained glass, where quantising smooths
+        // the hub teeth away and left the reels apparently static. The same reason Blueprint's
+        // disc carries an index line.
+        ctx.withState {
+            ctx.translateBy(x: c.x, y: c.y)
+            ctx.rotate(by: 34 * .pi / 180)
+            ctx.setFillColor(rgb(196, 168, 132, 0.55))
+            ctx.fill(CGRect(x: hub * 0.9, y: -max(1.2, hub * 0.075),
+                            width: tapeRadius - hub * 0.9, height: max(2.4, hub * 0.15)))
+        }
         ctx.strokeCircle(center: c, radius: tapeRadius, width: max(1, hub * 0.05),
                          color: rgb(22, 15, 11, 0.7))
 
