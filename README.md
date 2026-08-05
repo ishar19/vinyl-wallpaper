@@ -11,7 +11,8 @@ in step with the music.
 
 Three backgrounds: a sunlit **Walnut** desk; **Midnight**, a dark room tinted by the
 colour of whatever's playing, the way Spotify's now-playing view takes its gradient from
-the artwork; and **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs.
+the artwork; **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs; and **Blueprint**,
+the deck as a technical drawing.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -50,7 +51,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut* (sunlit wood), *Midnight* (dark, tinted by the album's colour), or *Webs* (comic-book night). |
+| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), or *Blueprint* (technical drawing). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -91,6 +92,22 @@ catenary droop is the whole difference between a web and a dartboard — with sp
 and lengths jittered from a fixed hash, and deliberately unequal corners, because four
 matching webs read as wallpaper repeat instead of something spun in the room. It uses no
 Marvel artwork: webs, halftone and a comic palette are the whole recipe.
+
+**Blueprint** (`Blueprint.swift`) — white line work on Prussian blue: graph grid, sheet
+border, dimension lines with arrowheads, dash-dot centre marks, section hatching, leader
+callouts, and a title block carrying the album and artist.
+
+It earns its place because the geometry is already real. The stylus position is solved as
+a circle–circle intersection, so the drawing shows *both loci* — the arc of the arm's
+reach about its pivot, and the current groove circle about the platter — meeting at the
+stylus. The 21° headshell offset is annotated where it actually applies. The drawing
+states its own working rather than illustrating it.
+
+Unlike the other themes this one replaces the whole scene rather than restyling it, since
+line work shares no primitives with the photoreal path (`Theme.drawsAsLineWork`). The
+record still spins as its own layer: concentric circles alone would look identical while
+turning, so the disc carries degree ticks and a bold index line to make the rotation
+legible.
 
 **Lyrics** (`Lyrics.swift`) — fetched from [LRCLIB](https://lrclib.net), a free, key-less
 lyrics database that serves timestamped LRC. Exact lookup first; failing that, a search

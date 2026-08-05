@@ -344,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let parked = !np.isPlaying
 
         let theme = self.theme
+        let album = np.album, artist = np.artist
         renderQueue.async { [weak self] in
             guard let self, let cover = self.artwork.load(url) else {
                 dlog("artwork load failed")
@@ -356,7 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for target in list {
                 let options = RenderOptions(pixelSize: target.pixelSize,
                                             progress: progress, parked: parked,
-                                            theme: theme, accent: accent)
+                                            theme: theme, accent: accent,
+                                            album: album, artist: artist)
                 guard let layers = self.renderer.renderLayers(artwork: cover, options: options),
                       let flat = self.renderer.flatten(layers, pixelSize: target.pixelSize)
                 else { continue }
@@ -386,7 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             for target in list {
                 let options = RenderOptions(pixelSize: target.pixelSize,
-                                            progress: progress, parked: parked, theme: theme)
+                                            progress: progress, parked: parked, theme: theme,
+                                            accent: theme.fixedAccent ?? .fallback)
                 guard let arm = self.renderer.renderArm(options: options) else { continue }
                 DispatchQueue.main.async {
                     guard gen == self.generation else { return }
@@ -649,7 +652,9 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
     let theme = Theme(rawValue: ProcessInfo.processInfo.environment["VINYL_THEME"] ?? "") ?? .walnut
     let options = RenderOptions(pixelSize: size, progress: Double(mode) ?? 0,
                                 parked: mode == "parked", theme: theme,
-                                accent: .from(cover))
+                                accent: theme.fixedAccent ?? .from(cover),
+                                album: ProcessInfo.processInfo.environment["VINYL_ALBUM"] ?? "",
+                                artist: ProcessInfo.processInfo.environment["VINYL_ARTIST"] ?? "")
     let renderer = VinylRenderer()
     guard var image = renderer.render(artwork: cover, options: options) else { exit(1) }
 

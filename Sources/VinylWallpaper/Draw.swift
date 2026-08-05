@@ -130,14 +130,20 @@ extension CGContext {
         }
     }
 
+    enum TextAlign { case center, left, right }
+
     /// `maxWidth` shrinks the type to fit (down to 62% of `size`) before falling back to
     /// truncation — a long lyric should get smaller, not lose its ending.
     func drawText(_ string: String, centeredAt point: CGPoint, size: CGFloat,
                   weight: NSFont.Weight = .regular, color: CGColor, kern: CGFloat = 0,
-                  maxWidth: CGFloat? = nil) {
+                  maxWidth: CGFloat? = nil, monospaced: Bool = false,
+                  align: TextAlign = .center) {
         func makeLine(_ text: String, _ pointSize: CGFloat) -> CTLine {
+            let font = monospaced
+                ? NSFont.monospacedSystemFont(ofSize: pointSize, weight: weight)
+                : NSFont.systemFont(ofSize: pointSize, weight: weight)
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: pointSize, weight: weight),
+                .font: font,
                 .foregroundColor: NSColor(cgColor: color) ?? .white,
                 .kern: kern,
             ]
@@ -168,8 +174,14 @@ extension CGContext {
         }
 
         let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+        let dx: CGFloat
+        switch align {
+        case .center: dx = -bounds.width / 2
+        case .left: dx = 0
+        case .right: dx = -bounds.width
+        }
         withState {
-            textPosition = CGPoint(x: point.x - bounds.width / 2 - bounds.minX,
+            textPosition = CGPoint(x: point.x + dx - bounds.minX,
                                    y: point.y - bounds.height / 2 - bounds.minY)
             CTLineDraw(line, self)
         }
@@ -185,6 +197,59 @@ func bezierPoints(_ p0: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ p1: CGPoint,
         let a = m * m * m, b = 3 * m * m * t, c = 3 * m * t * t, d = t * t * t
         return CGPoint(x: a * p0.x + b * c1.x + c * c2.x + d * p1.x,
                        y: a * p0.y + b * c1.y + c * c2.y + d * p1.y)
+    }
+}
+
+extension CGContext {
+    /// A dashed run between two points — construction lines on a drawing.
+    func dashedLine(from a: CGPoint, to b: CGPoint, width: CGFloat,
+                    dash: CGFloat, color: CGColor) {
+        withState {
+            setStrokeColor(color)
+            setLineWidth(width)
+            setLineDash(phase: 0, lengths: [dash, dash * 0.7])
+            move(to: a)
+            addLine(to: b)
+            strokePath()
+        }
+    }
+
+    func dashedCircle(center: CGPoint, radius: CGFloat, width: CGFloat,
+                      dash: CGFloat, color: CGColor) {
+        withState {
+            setStrokeColor(color)
+            setLineWidth(width)
+            setLineDash(phase: 0, lengths: [dash, dash * 0.7])
+            addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius,
+                                  width: radius * 2, height: radius * 2))
+            strokePath()
+        }
+    }
+
+    /// Centre mark: the dash-dot cross that sits on every circular feature.
+    func centreMark(at c: CGPoint, size: CGFloat, width: CGFloat, color: CGColor) {
+        withState {
+            setStrokeColor(color)
+            setLineWidth(width)
+            setLineDash(phase: 0, lengths: [size * 0.34, size * 0.13, size * 0.06, size * 0.13])
+            move(to: CGPoint(x: c.x - size, y: c.y)); addLine(to: CGPoint(x: c.x + size, y: c.y))
+            move(to: CGPoint(x: c.x, y: c.y - size)); addLine(to: CGPoint(x: c.x, y: c.y + size))
+            strokePath()
+        }
+    }
+
+    func arrowHead(at tip: CGPoint, pointing direction: CGPoint, size: CGFloat, color: CGColor) {
+        let d = direction.normalized
+        let back = tip - d * size
+        let side = d.perpendicular * (size * 0.34)
+        withState {
+            setFillColor(color)
+            move(to: tip)
+            addLine(to: back + side)
+            addLine(to: back - side)
+            closePath()
+            fillPath()
+        }
     }
 }
 

@@ -10,6 +10,9 @@ struct RenderOptions {
     var theme: Theme = .walnut
     /// Colour pulled from the cover; tints the dark theme.
     var accent: Accent = .fallback
+    /// Shown in the Blueprint theme's title block.
+    var album: String = ""
+    var artist: String = ""
 }
 
 /// Draws the turntable scene: wood desk, album sleeve, plinth, record, tonearm.
@@ -18,7 +21,7 @@ struct VinylRenderer {
 
     // MARK: Layout
 
-    private struct Scene {
+    struct Scene {
         var plinth: CGRect
         var sleeveCenter: CGPoint
         var sleeveSide: CGFloat
@@ -27,7 +30,7 @@ struct VinylRenderer {
         var discRadius: CGFloat
     }
 
-    private func layout(for size: CGSize) -> Scene {
+    func layout(for size: CGSize) -> Scene {
         var plinthH = size.height * 0.58
         var plinthW = plinthH * 1.15
         var sleeve = plinthH * 0.83
@@ -60,14 +63,14 @@ struct VinylRenderer {
     /// Layer frames are snapped to whole pixels. A fractional frame makes every blit
     /// resample, which visibly softens the grooves — and the record has to land on the
     /// same rect whether it came from a full scene render or an arm-only update.
-    private func recordFrame(_ scene: Scene) -> CGRect {
+    func recordFrame(_ scene: Scene) -> CGRect {
         let side = (scene.discRadius * 2).rounded(.up) + 2
         return CGRect(x: (scene.platterCenter.x - side / 2).rounded(),
                       y: (scene.platterCenter.y - side / 2).rounded(),
                       width: side, height: side)
     }
 
-    private func armFrame(_ scene: Scene) -> CGRect {
+    func armFrame(_ scene: Scene) -> CGRect {
         scene.plinth.insetBy(dx: -scene.plinth.height * 0.06,
                              dy: -scene.plinth.height * 0.06).integral
     }
@@ -97,6 +100,14 @@ struct VinylRenderer {
 
         ctx.setAllowsAntialiasing(true)
         ctx.interpolationQuality = .high
+
+        if options.theme.drawsAsLineWork {
+            drawBlueprintBackdrop(ctx, scene, artwork: artwork, options: options)
+            drawBlueprintDisc(ctx, center: scene.platterCenter, radius: scene.discRadius,
+                              artwork: artwork, unit: options.pixelSize.height)
+            drawBlueprintArm(ctx, scene, options: options)
+            return ctx.makeImage()
+        }
 
         if options.theme == .webs { drawWebs(ctx, size: options.pixelSize) }
         drawSleeve(ctx, scene, artwork: artwork, options: options)
@@ -141,13 +152,17 @@ struct VinylRenderer {
                         CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
         backdropCtx.setAllowsAntialiasing(true)
         backdropCtx.interpolationQuality = .high
-        if options.theme == .webs {
-            drawWebs(backdropCtx, size: CGSize(width: w, height: h))
+        if options.theme.drawsAsLineWork {
+            drawBlueprintBackdrop(backdropCtx, scene, artwork: artwork, options: options)
+        } else {
+            if options.theme == .webs {
+                drawWebs(backdropCtx, size: CGSize(width: w, height: h))
+            }
+            drawSleeve(backdropCtx, scene, artwork: artwork, options: options)
+            drawPlinth(backdropCtx, scene, options: options)
+            drawRecordShadow(backdropCtx, scene)
+            drawControls(backdropCtx, scene, options: options)
         }
-        drawSleeve(backdropCtx, scene, artwork: artwork, options: options)
-        drawPlinth(backdropCtx, scene, options: options)
-        drawRecordShadow(backdropCtx, scene)
-        drawControls(backdropCtx, scene, options: options)
         guard let backdrop = backdropCtx.makeImage() else { return nil }
 
         // --- the record, drawn centred in its own square canvas ---
@@ -156,9 +171,15 @@ struct VinylRenderer {
                                               height: Int(discRect.height)) else { return nil }
         // Draw the disc about the frame's true centre, so rotation stays concentric even
         // after the frame is snapped to the pixel grid.
-        drawDisc(discCtx, center: CGPoint(x: scene.platterCenter.x - discRect.minX,
-                                          y: scene.platterCenter.y - discRect.minY),
-                 radius: scene.discRadius, artwork: artwork, options: options)
+        let discCentre = CGPoint(x: scene.platterCenter.x - discRect.minX,
+                                 y: scene.platterCenter.y - discRect.minY)
+        if options.theme.drawsAsLineWork {
+            drawBlueprintDisc(discCtx, center: discCentre, radius: scene.discRadius,
+                              artwork: artwork, unit: options.pixelSize.height)
+        } else {
+            drawDisc(discCtx, center: discCentre, radius: scene.discRadius,
+                     artwork: artwork, options: options)
+        }
         guard let record = discCtx.makeImage() else { return nil }
 
         // --- the tonearm, in a canvas the size of the plinth ---
@@ -167,7 +188,11 @@ struct VinylRenderer {
                                               height: Int(armRect.height))
         else { return nil }
         armCtx.translateBy(x: -armRect.minX, y: -armRect.minY)
-        drawTonearm(armCtx, scene, options: options)
+        if options.theme.drawsAsLineWork {
+            drawBlueprintArm(armCtx, scene, options: options)
+        } else {
+            drawTonearm(armCtx, scene, options: options)
+        }
         guard let arm = armCtx.makeImage() else { return nil }
 
         return SceneLayers(backdrop: backdrop, record: record, recordFrame: discRect,
@@ -242,7 +267,11 @@ struct VinylRenderer {
                                            height: Int(frame.height))
         else { return nil }
         ctx.translateBy(x: -frame.minX, y: -frame.minY)
-        drawTonearm(ctx, scene, options: options)
+        if options.theme.drawsAsLineWork {
+            drawBlueprintArm(ctx, scene, options: options)
+        } else {
+            drawTonearm(ctx, scene, options: options)
+        }
         guard let image = ctx.makeImage() else { return nil }
         return (image, frame)
     }
@@ -306,7 +335,7 @@ struct VinylRenderer {
         return ctx.makeImage()
     }
 
-    private func transparentContext(width: Int, height: Int) -> CGContext? {
+    func transparentContext(width: Int, height: Int) -> CGContext? {
         let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                             bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
@@ -329,6 +358,8 @@ struct VinylRenderer {
                              scene: scene, accent: options.accent)
         case .webs:
             drawWebDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow, scene: scene)
+        case .blueprint:
+            drawBlueprintPaper(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         }
     }
 
@@ -909,7 +940,7 @@ struct VinylRenderer {
     /// The point at `radius` from the platter centre that a pivot-mounted arm of
     /// length `armLength` can actually reach — real geometry, so the needle sweeps
     /// on an arc the way it does on a deck.
-    private func stylusPoint(center c: CGPoint, pivot p: CGPoint,
+    func stylusPoint(center c: CGPoint, pivot p: CGPoint,
                              armLength L: CGFloat, radius d: CGFloat) -> CGPoint {
         let delta = p - c
         let D = delta.length

@@ -5,12 +5,14 @@ enum Theme: String, CaseIterable {
     case walnut
     case midnight
     case webs
+    case blueprint
 
     var displayName: String {
         switch self {
         case .walnut: return "Walnut"
         case .midnight: return "Midnight"
         case .webs: return "Webs"
+        case .blueprint: return "Blueprint"
         }
     }
 
@@ -24,9 +26,14 @@ enum Theme: String, CaseIterable {
     var fixedAccent: Accent? {
         switch self {
         case .webs: return Accent(r: 226, g: 40, b: 48)
+        case .blueprint: return Accent(r: 150, g: 200, b: 250)
         default: return nil
         }
     }
+
+    /// Blueprint replaces the whole scene rather than restyling it, because line work
+    /// shares no primitives with the photoreal path.
+    var drawsAsLineWork: Bool { self == .blueprint }
 }
 
 /// An accent colour pulled from the album art, used to tint the dark theme the way
