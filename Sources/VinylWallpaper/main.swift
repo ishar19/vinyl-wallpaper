@@ -67,6 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "theme") }
     }
 
+    private var medium: Medium {
+        get { Medium(rawValue: UserDefaults.standard.string(forKey: "medium") ?? "") ?? .vinyl }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "medium") }
+    }
+
     private var lyricsEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "showLyrics") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "showLyrics") }
@@ -125,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.needle = followNeedle
         s.lyrics = lyricsEnabled
         s.theme = theme
+        s.medium = medium
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.onSpin = { [weak self] on in
             guard let self, on != self.spinEnabled else { return }
@@ -142,6 +148,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, picked != self.theme else { return }
             self.setTheme(picked)
         }
+        s.onMedium = { [weak self] picked in
+            guard let self, picked != self.medium else { return }
+            self.medium = picked
+            self.rebuildMenu()
+            self.forceRedraw()
+        }
         s.onLaunchAtLogin = { [weak self] want in self?.setLaunchAtLogin(want) }
         s.onRedraw = { [weak self] in self?.forceRedraw() }
         s.onToggleActive = { [weak self] in
@@ -157,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.needle = followNeedle
         s.lyrics = lyricsEnabled
         s.theme = theme
+        s.medium = medium
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.active = isActive
         if let np = nowPlaying {
@@ -257,7 +270,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
             .joined(separator: ",")
 
-        var newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(geometry)"
+        var newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(medium.rawValue)|\(geometry)"
+        if medium == .cassette {
+            // The spools' radii change as tape winds across, so the scene is rebuilt per
+            // step. Rotation is free, but the wound diameter isn't.
+            newSceneKey += "|tape\(followNeedle ? Int(np.progress * Double(needleSteps)) : 0)|\(np.isPlaying)"
+        }
         if theme.compositesFlat {
             // No separate arm layer to update, so the needle position is part of the scene.
             newSceneKey += "|arm\(followNeedle && np.isPlaying ? Int(np.progress * Double(needleSteps)) : 0)|\(np.isPlaying)"
@@ -271,10 +289,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             armKey = newArmKey
             rebuildScene(np, targets: list, progress: needleProgress(bucket),
                          cue: trackChanged)
-        } else if theme.armRotates {
+        } else if theme.armRotates, medium == .vinyl {
             // Rotation only — no bitmap work at all while a side plays.
             sweepArm(np, targets: list)
-        } else if newArmKey != armKey, !theme.compositesFlat {
+        } else if newArmKey != armKey, !theme.compositesFlat, medium == .vinyl {
             dlog("needle: bucket \(bucket) playing=\(np.isPlaying)")
             armKey = newArmKey
             rebuildArm(targets: list, progress: needleProgress(bucket), parked: !np.isPlaying)
@@ -389,6 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let parked = !np.isPlaying
 
         let theme = self.theme
+        let medium = self.medium
         let album = np.album, artist = np.artist
         renderQueue.async { [weak self] in
             guard let self, let cover = self.artwork.load(url) else {
@@ -403,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let options = RenderOptions(pixelSize: target.pixelSize,
                                             progress: progress, parked: parked,
                                             theme: theme, accent: accent,
-                                            album: album, artist: artist)
+                                            album: album, artist: artist, medium: medium)
                 guard let layers = self.renderer.renderLayers(artwork: cover, options: options),
                       let flat = self.renderer.flatten(layers, pixelSize: target.pixelSize)
                 else { continue }
@@ -411,7 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     guard gen == self.generation else { return }
                     self.stages[target.id]?.setScene(layers, scale: target.scale)
-                    if theme.armRotates, let stage = self.stages[target.id] {
+                    self.stages[target.id]?.setReels(layers.reels, scale: target.scale)
+                    if theme.armRotates, medium == .vinyl, let stage = self.stages[target.id] {
                         let live = self.followNeedle ? self.livePosition(np) : 0.12
                         let start = self.renderer.armRotation(pixelSize: target.pixelSize,
                                                               progress: live, parked: parked)
@@ -500,6 +520,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
+        let mediumItem = NSMenuItem(title: "Playing on", action: nil, keyEquivalent: "")
+        let mediumMenu = NSMenu()
+        for option in Medium.allCases {
+            let item = NSMenuItem(title: option.displayName,
+                                  action: #selector(pickMedium(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == medium ? .on : .off
+            mediumMenu.addItem(item)
+        }
+        mediumItem.submenu = mediumMenu
+        menu.addItem(mediumItem)
+
         let background = NSMenuItem(title: "Background", action: nil, keyEquivalent: "")
         let backgroundMenu = NSMenu()
         for option in Theme.allCases {
@@ -561,6 +594,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showPanel() { panel.show() }
+
+    @objc private func pickMedium(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let picked = Medium(rawValue: raw), picked != medium else { return }
+        medium = picked
+        rebuildMenu()
+        forceRedraw()
+    }
 
     @objc private func pickTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
@@ -706,13 +747,15 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
         exit(1)
     }
     let size = CGSize(width: width, height: height)
-    // VINYL_THEME=midnight to preview the dark theme.
+    // VINYL_THEME=midnight to preview the dark theme; VINYL_MEDIUM=cassette for the deck.
     let theme = Theme(rawValue: ProcessInfo.processInfo.environment["VINYL_THEME"] ?? "") ?? .walnut
+    let medium = Medium(rawValue: ProcessInfo.processInfo.environment["VINYL_MEDIUM"] ?? "") ?? .vinyl
     let options = RenderOptions(pixelSize: size, progress: Double(mode) ?? 0,
                                 parked: mode == "parked", theme: theme,
                                 accent: theme.fixedAccent ?? .from(cover),
                                 album: ProcessInfo.processInfo.environment["VINYL_ALBUM"] ?? "",
-                                artist: ProcessInfo.processInfo.environment["VINYL_ARTIST"] ?? "")
+                                artist: ProcessInfo.processInfo.environment["VINYL_ARTIST"] ?? "",
+                                medium: medium)
     let renderer = VinylRenderer()
     guard var image = renderer.render(artwork: cover, options: options) else { exit(1) }
 

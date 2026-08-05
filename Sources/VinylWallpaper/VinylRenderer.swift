@@ -13,6 +13,7 @@ struct RenderOptions {
     /// Shown in the Blueprint theme's title block.
     var album: String = ""
     var artist: String = ""
+    var medium: Medium = .vinyl
 }
 
 /// Draws the turntable scene: wood desk, album sleeve, plinth, record, tonearm.
@@ -112,10 +113,27 @@ struct VinylRenderer {
         if options.theme == .webs { drawWebs(ctx, size: options.pixelSize) }
         drawSleeve(ctx, scene, artwork: artwork, options: options)
         drawPlinth(ctx, scene, options: options)
-        drawRecordShadow(ctx, scene)
-        drawDisc(ctx, center: scene.platterCenter, radius: scene.discRadius, artwork: artwork,
-                 options: options)
-        drawTonearm(ctx, scene, options: options)
+        if options.medium == .cassette {
+            drawCassetteDeck(ctx, scene, artwork: artwork, options: options)
+            drawCassetteWindow(ctx, scene, below: true)
+            let layout = cassetteLayout(scene)
+            let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
+            for (centre, radius) in [(layout.leftHub, radii.supply),
+                                     (layout.rightHub, radii.takeUp)] {
+                if let reel = renderReel(scene, tapeRadius: radius) {
+                    let side = reel.frame.width
+                    ctx.draw(reel.image, in: CGRect(x: centre.x - side / 2,
+                                                    y: centre.y - side / 2,
+                                                    width: side, height: side))
+                }
+            }
+            drawCassetteWindow(ctx, scene, below: false)
+        } else {
+            drawRecordShadow(ctx, scene)
+            drawDisc(ctx, center: scene.platterCenter, radius: scene.discRadius,
+                     artwork: artwork, options: options)
+            drawTonearm(ctx, scene, options: options)
+        }
         drawControls(ctx, scene, options: options)
 
         guard let flat = ctx.makeImage() else { return nil }
@@ -169,6 +187,34 @@ struct VinylRenderer {
         /// Full-screen lighting pass drawn above the scene — Noir's blind shadows. Static,
         /// so the bars don't turn with the record.
         var overlay: CGImage?
+        /// Cassette reels. Each turns at its own rate, so they can't share the record's
+        /// single rotation.
+        var reels: [Reel] = []
+    }
+
+    struct Reel {
+        var image: CGImage
+        /// Centre in scene pixels; the layer is square and rotates about its middle.
+        var center: CGPoint
+        var side: CGFloat
+        var secondsPerTurn: Double
+    }
+
+    /// The cassette scene. Shares the desk, sleeve and deck plate with the turntable — only
+    /// the object on the plinth differs.
+    private func cassetteLayers(_ scene: Scene, backdropCtx: CGContext, artwork: CGImage,
+                                options: RenderOptions) -> [Reel] {
+        drawCassetteWindow(backdropCtx, scene, below: true)
+        let layout = cassetteLayout(scene)
+        let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
+
+        var reels: [Reel] = []
+        for (center, radius) in [(layout.leftHub, radii.supply), (layout.rightHub, radii.takeUp)] {
+            guard let reel = renderReel(scene, tapeRadius: radius) else { continue }
+            reels.append(Reel(image: reel.image, center: center, side: reel.frame.width,
+                              secondsPerTurn: reelSecondsPerTurn(layout, radius: radius)))
+        }
+        return reels
     }
 
     func renderLayers(artwork: CGImage, options: RenderOptions) -> SceneLayers? {
@@ -210,8 +256,26 @@ struct VinylRenderer {
             }
             drawSleeve(backdropCtx, scene, artwork: artwork, options: options)
             drawPlinth(backdropCtx, scene, options: options)
-            drawRecordShadow(backdropCtx, scene)
+            if options.medium == .cassette {
+                drawCassetteDeck(backdropCtx, scene, artwork: artwork, options: options)
+            } else {
+                drawRecordShadow(backdropCtx, scene)
+            }
             drawControls(backdropCtx, scene, options: options)
+        }
+        if options.medium == .cassette, !options.theme.drawsAsLineWork {
+            let reels = cassetteLayers(scene, backdropCtx: backdropCtx, artwork: artwork,
+                                       options: options)
+            // The window has to be redrawn now that the reels are known: its inner shadow
+            // and glint belong *above* the spools, which is what the overlay layer is for.
+            guard let base = backdropCtx.makeImage(),
+                  let glassCtx = transparentContext(width: w, height: h) else { return nil }
+            drawCassetteWindow(glassCtx, scene, below: false)
+            guard let glass = glassCtx.makeImage(),
+                  let blank = transparentContext(width: 1, height: 1)?.makeImage()
+            else { return nil }
+            return SceneLayers(backdrop: base, record: blank, recordFrame: .zero,
+                               arm: blank, armFrame: .zero, overlay: glass, reels: reels)
         }
         guard let backdrop = backdropCtx.makeImage() else { return nil }
 
@@ -824,6 +888,74 @@ struct VinylRenderer {
         }
     }
 
+    /// The row of transport keys along the front of a tape deck, standing in for the
+    /// turntable's speed knob. Play is picked out in the accent colour so there is one lit
+    /// control, the way a deck shows what it's doing.
+    private func drawTransportKeys(_ ctx: CGContext, _ s: Scene, options: RenderOptions) {
+        let p = s.plinth
+        let dark = options.theme.isDark
+        let keyW = p.width * 0.058, keyH = p.height * 0.048
+        let gap = keyW * 0.22
+        let count = 5
+        let total = CGFloat(count) * keyW + CGFloat(count - 1) * gap
+        let originX = p.maxX - p.width * 0.065 - total
+        let y = p.minY + p.height * 0.075
+
+        for i in 0..<count {
+            let rect = CGRect(x: originX + CGFloat(i) * (keyW + gap), y: y,
+                              width: keyW, height: keyH)
+            let radius = keyH * 0.22
+            ctx.withState {
+                ctx.dropShadow(dx: 0, dy: -keyH * 0.10, blur: keyH * 0.22, alpha: 0.35)
+                ctx.fillRoundedRect(rect, radius: radius,
+                                    color: dark ? rgb(44, 44, 50) : rgb(216, 211, 200))
+            }
+            ctx.withState {
+                ctx.clipToRoundedRect(rect, radius: radius)
+                ctx.axialGradient(from: CGPoint(x: 0, y: rect.maxY),
+                                  to: CGPoint(x: 0, y: rect.minY),
+                                  colors: dark ? [rgb(255, 255, 255, 0.14), rgb(0, 0, 0, 0.26)]
+                                               : [rgb(255, 255, 255, 0.65), rgb(120, 112, 98, 0.22)],
+                                  locations: [0, 1])
+            }
+            // Deck order: rewind, play, fast-forward, pause, stop.
+            let cx = rect.midX, cy = rect.midY
+            let g = keyH * 0.26
+            let lit = i == 1
+            ctx.setFillColor(lit ? options.accent.scaled(0.85).cg(0.95)
+                                 : (dark ? rgb(180, 178, 186, 0.8) : rgb(78, 72, 62, 0.75)))
+
+            /// A triangle pointing `dir` (+1 right, -1 left), centred on `ox`.
+            func wedge(_ ox: CGFloat, _ dir: CGFloat, _ scale: CGFloat) {
+                // Flat edge behind, apex ahead — getting these the wrong way round is what
+                // had rewind pointing forwards.
+                ctx.move(to: CGPoint(x: ox - dir * scale * 0.45, y: cy + scale * 0.60))
+                ctx.addLine(to: CGPoint(x: ox - dir * scale * 0.45, y: cy - scale * 0.60))
+                ctx.addLine(to: CGPoint(x: ox + dir * scale * 0.60, y: cy))
+                ctx.closePath()
+            }
+
+            switch i {
+            case 0, 2:
+                let dir: CGFloat = i == 0 ? -1 : 1
+                wedge(cx - dir * g * 0.42, dir, g)
+                wedge(cx + dir * g * 0.42, dir, g)
+                ctx.fillPath()
+            case 1:
+                wedge(cx, 1, g * 1.15)
+                ctx.fillPath()
+            case 3:
+                ctx.fill(CGRect(x: cx - g * 0.46, y: cy - g * 0.58,
+                                width: g * 0.34, height: g * 1.16))
+                ctx.fill(CGRect(x: cx + g * 0.12, y: cy - g * 0.58,
+                                width: g * 0.34, height: g * 1.16))
+            default:
+                ctx.fill(CGRect(x: cx - g * 0.5, y: cy - g * 0.5,
+                                width: g, height: g))
+            }
+        }
+    }
+
     /// Source material for the leaded-glass pass: a smooth, low-frequency colour field
     /// with no fine texture at all. Quantising this yields a handful of large organic
     /// panes; quantising the wood desk yielded scribbles, because every grain streak is a
@@ -1156,7 +1288,8 @@ struct VinylRenderer {
         ctx.addPath(CGPath(roundedRect: p, cornerWidth: radius, cornerHeight: radius, transform: nil))
         ctx.strokePath()
 
-        // Recessed well the platter sits in.
+        // Recessed well the platter sits in — a turntable feature, so not for the deck.
+        guard options.medium == .vinyl else { return }
         let c = s.platterCenter, dr = s.discRadius
         ctx.fillCircle(center: c, radius: dr * 1.062,
                        color: dark ? rgb(52, 52, 58) : rgb(198, 192, 180))
@@ -1532,6 +1665,12 @@ struct VinylRenderer {
         let p = s.plinth
         let dark = options.theme.isDark
         let accent = options.accent
+
+        if options.medium == .cassette {
+            drawTransportKeys(ctx, s, options: options)
+            drawBadge(ctx, s, dark: dark)
+            return
+        }
         let knobR = p.width * 0.059
         let knob = CGPoint(x: p.maxX - p.width * 0.097, y: p.minY + p.height * 0.235)
 
@@ -1580,6 +1719,11 @@ struct VinylRenderer {
                          kern: knobR * 0.02)
         }
 
+        drawBadge(ctx, s, dark: dark)
+    }
+
+    private func drawBadge(_ ctx: CGContext, _ s: Scene, dark: Bool) {
+        let p = s.plinth
         // Maker's badge.
         let badge = CGRect(x: p.minX + p.width * 0.043,
                            y: p.minY + p.height * 0.035,

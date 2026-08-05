@@ -53,6 +53,10 @@ Available in both the menu bar and the panel:
 
 | Item | What it does |
 | --- | --- |
+| **Playing on** | *Vinyl* (turntable) or *Cassette* (tape deck). |
+
+| Item | What it does |
+| --- | --- |
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Sweep the tonearm inward continuously as the track plays, with a lift-and-drop cue on each new record. |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
@@ -204,6 +208,16 @@ Polling Spotify every 2s is far too coarse to drive lyrics, so `PlaybackClock` a
 a reported position and runs the clock locally, re-anchoring each poll to absorb drift and
 seeks. A 4Hz timer then compares the current line index — arithmetic only, no extra
 AppleScript calls — and re-renders solely when the line actually changes.
+
+**The cassette** (`Cassette.swift`) is a second medium rather than another theme — the
+backgrounds still apply to it. Its reels are the reason it exists: the supply spool empties
+into the take-up spool, so the tape itself shows progress more directly than the tonearm can.
+Two details make it convincing. Total tape length is fixed, so the wound *area* is conserved
+between the spools and the radii move as square roots — the supply reel shrinks slowly at
+first and then quickly. And constant linear tape speed means angular speed goes inversely
+with radius, so each reel gets its own rotation duration and a nearly-empty spool visibly
+races. The window's glass sits on the overlay layer so its inner shadow falls over the
+turning spools.
 
 **The tonearm moves by rotation, not redrawing.** The arm layer's `anchorPoint` is pinned
 to the pivot, so animating `transform.rotation.z` sweeps the arm exactly the way a pivoted

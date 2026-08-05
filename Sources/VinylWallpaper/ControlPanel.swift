@@ -12,6 +12,7 @@ final class PanelState: ObservableObject {
     @Published var needle = true
     @Published var lyrics = true
     @Published var theme: Theme = .walnut
+    @Published var medium: Medium = .vinyl
     @Published var launchAtLogin = false
     @Published var active = true
 
@@ -19,6 +20,7 @@ final class PanelState: ObservableObject {
     var onNeedle: (Bool) -> Void = { _ in }
     var onLyrics: (Bool) -> Void = { _ in }
     var onTheme: (Theme) -> Void = { _ in }
+    var onMedium: (Medium) -> Void = { _ in }
     var onLaunchAtLogin: (Bool) -> Void = { _ in }
     var onRedraw: () -> Void = {}
     var onToggleActive: () -> Void = {}
@@ -85,6 +87,22 @@ private struct PanelView: View {
 
             // A dropdown rather than a segmented control: five themes no longer fit
             // across 320pt without truncating the longer names.
+            HStack {
+                Text("Playing on")
+                Spacer()
+                Picker("", selection: Binding(get: { state.medium },
+                                              set: { state.medium = $0; state.onMedium($0) })) {
+                    ForEach(Medium.allCases, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+            }
+            .font(.system(size: 12))
+            .controlSize(.small)
+
             HStack {
                 Text("Background")
                 Spacer()

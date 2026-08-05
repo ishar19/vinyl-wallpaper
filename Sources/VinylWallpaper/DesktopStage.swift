@@ -14,6 +14,11 @@ final class DesktopStage {
     private let backdropLayer = CALayer()
     private let recordLayer = CALayer()
     private let armLayer = CALayer()
+    /// Two cassette reels. Kept as fixed layers rather than created on demand so z-order
+    /// stays put: they must sit above the arm and below the overlay, which carries the
+    /// cassette window's glass.
+    private let reelLayers = [CALayer(), CALayer()]
+    private var reelSpins: [Double] = []
     private let overlayLayer = CALayer()
     private let lyricLayer = CALayer()
     private var spinning = false
@@ -41,7 +46,7 @@ final class DesktopStage {
         window.contentView = view
 
         root.backgroundColor = NSColor.black.cgColor
-        for layer in [backdropLayer, recordLayer, armLayer, overlayLayer, lyricLayer] {
+        for layer in [backdropLayer, recordLayer, armLayer] + reelLayers + [overlayLayer, lyricLayer] {
             layer.masksToBounds = false
             layer.isOpaque = false
             root.addSublayer(layer)
@@ -68,7 +73,7 @@ final class DesktopStage {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        for layer in [root, backdropLayer, recordLayer, armLayer, overlayLayer, lyricLayer] {
+        for layer in [root, backdropLayer, recordLayer, armLayer] + reelLayers + [overlayLayer, lyricLayer] {
             layer.contentsScale = scale
         }
         root.frame = CGRect(origin: .zero, size: window.frame.size)
@@ -86,6 +91,52 @@ final class DesktopStage {
         overlayLayer.frame = root.bounds
 
         CATransaction.commit()
+    }
+
+    /// Positions the reels. `bounds` + `position` rather than `frame`, because these layers
+    /// carry a rotation transform and the frame setter reads the *transformed* bounding box.
+    func setReels(_ reels: [VinylRenderer.Reel], scale: CGFloat) {
+        reelSpins = reels.map(\.secondsPerTurn)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, layer) in reelLayers.enumerated() {
+            guard index < reels.count else {
+                layer.contents = nil
+                layer.isHidden = true
+                continue
+            }
+            let reel = reels[index]
+            let side = reel.side / scale
+            layer.isHidden = false
+            layer.contentsScale = scale
+            layer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            layer.position = CGPoint(x: reel.center.x / scale, y: reel.center.y / scale)
+            layer.contents = reel.image
+        }
+        CATransaction.commit()
+        applyReelSpin()
+    }
+
+    /// Each reel gets its own duration: constant tape speed means a full spool turns slowly
+    /// and an empty one races, so they must not share an animation.
+    private func applyReelSpin() {
+        for (index, layer) in reelLayers.enumerated() {
+            guard index < reelSpins.count else { layer.removeAnimation(forKey: "spin"); continue }
+            let seconds = reelSpins[index]
+            let existing = layer.animation(forKey: "spin") as? CABasicAnimation
+            if let existing, abs((existing.duration) - seconds) < 0.02 { continue }
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = -2 * Double.pi
+            spin.duration = seconds
+            spin.repeatCount = .greatestFiniteMagnitude
+            spin.isRemovedOnCompletion = false
+            spin.timingFunction = CAMediaTimingFunction(name: .linear)
+            layer.add(spin, forKey: "spin")
+        }
+        for layer in reelLayers {
+            if spinning { resumeClock(layer) } else { pauseClock(layer) }
+        }
     }
 
     /// Only the tonearm changed — leave the spinning record untouched so it doesn't
@@ -193,28 +244,30 @@ final class DesktopStage {
                 spin.timingFunction = CAMediaTimingFunction(name: .linear)
                 recordLayer.add(spin, forKey: "spin")
             }
-            resumeLayerClock()
+            resumeClock(recordLayer)
+            reelLayers.forEach { resumeClock($0) }
         } else {
-            pauseLayerClock()
+            pauseClock(recordLayer)
+            reelLayers.forEach { pauseClock($0) }
         }
     }
 
-    /// Freeze the layer's own clock so the record stops where it is, the way a
-    /// platter holds its position when you lift the needle.
-    private func pauseLayerClock() {
-        guard recordLayer.speed != 0 else { return }
-        let stopped = recordLayer.convertTime(CACurrentMediaTime(), from: nil)
-        recordLayer.speed = 0
-        recordLayer.timeOffset = stopped
+    /// Freeze a layer's own clock so it stops where it is, the way a platter holds its
+    /// position when you lift the needle — and the way tape reels hold theirs on pause.
+    private func pauseClock(_ layer: CALayer) {
+        guard layer.speed != 0 else { return }
+        let stopped = layer.convertTime(CACurrentMediaTime(), from: nil)
+        layer.speed = 0
+        layer.timeOffset = stopped
     }
 
-    private func resumeLayerClock() {
-        guard recordLayer.speed == 0 else { return }
-        let stopped = recordLayer.timeOffset
-        recordLayer.speed = 1
-        recordLayer.timeOffset = 0
-        recordLayer.beginTime = 0
-        recordLayer.beginTime = recordLayer.convertTime(CACurrentMediaTime(), from: nil) - stopped
+    private func resumeClock(_ layer: CALayer) {
+        guard layer.speed == 0 else { return }
+        let stopped = layer.timeOffset
+        layer.speed = 1
+        layer.timeOffset = 0
+        layer.beginTime = 0
+        layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - stopped
     }
 }
 
