@@ -92,12 +92,22 @@ fading it.
 
 The desktop picture itself is also set to a still frame of the same scene
 (`Wallpaper.swift`), so the album is still there if you quit the app or before the
-window comes up. Your original wallpaper is recorded once, on first launch, and restored
+window comes up. That still frame is *composited from the three layers already rendered*
+rather than drawn again — re-running `render` would repeat the per-pixel desk pass, which
+dominates the cost of the whole scene. Flattening three finished layers takes ~6ms
+against ~260ms for a full redraw, roughly halving the work per track change.
+
+All layer frames are snapped to whole pixels. A fractional frame makes every blit
+resample, which visibly softened the grooves both in the still frame and on the live
+layer; aligning them took the difference between the two paths from ~190k channels down
+to 6 pixels. Your original wallpaper is recorded once, on first launch, and restored
 on request.
 
 ## Notes
 
 - Spotify's CDN only exposes a 640px cover, so the big sleeve is upscaled from that.
+- Cached wallpaper frames are pruned for displays that are no longer attached, and the
+  cover cache is capped at 24 MB (oldest evicted first).
 - Not every track has synced lyrics, and instrumentals correctly have none — the line
   simply doesn't appear. Blank LRC lines are preserved, so the display clears during
   instrumental breaks instead of holding a stale line.

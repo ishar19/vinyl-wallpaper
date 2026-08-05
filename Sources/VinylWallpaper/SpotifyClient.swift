@@ -90,10 +90,36 @@ final class ArtworkLoader {
     private let cacheDir: URL
     private var memo: [String: CGImage] = [:]
 
+    /// Covers are small individually but the cache is append-only, so cap it.
+    private static let cacheBudget = 24 * 1024 * 1024
+
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         cacheDir = support.appendingPathComponent("VinylWallpaper/Artwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        pruneCache()
+    }
+
+    /// Trims the oldest covers until the directory fits the budget.
+    private func pruneCache() {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: cacheDir, includingPropertiesForKeys: keys) else { return }
+
+        let entries = files.compactMap { url -> (URL, Date, Int)? in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                  let date = values.contentModificationDate,
+                  let size = values.fileSize else { return nil }
+            return (url, date, size)
+        }
+        var total = entries.reduce(0) { $0 + $1.2 }
+        guard total > Self.cacheBudget else { return }
+
+        for entry in entries.sorted(by: { $0.1 < $1.1 }) {
+            guard total > Self.cacheBudget else { break }
+            try? FileManager.default.removeItem(at: entry.0)
+            total -= entry.2
+        }
     }
 
     func load(_ urlString: String) -> CGImage? {

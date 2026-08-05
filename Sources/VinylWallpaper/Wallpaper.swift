@@ -41,6 +41,22 @@ final class WallpaperSetter {
         }
     }
 
+    /// Deletes wallpaper frames for displays that are no longer attached. Without this
+    /// we leak one multi-megabyte PNG per display that has ever been plugged in.
+    func pruneWallpapers(keeping liveIDs: Set<String>) {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil)) ?? []
+        for file in files {
+            let name = file.lastPathComponent
+            // desk-<displayID>-<slot>.png
+            guard name.hasPrefix("desk-"), name.hasSuffix(".png") else { continue }
+            let parts = name.dropFirst("desk-".count).dropLast(".png".count)
+                .split(separator: "-")
+            guard let id = parts.first, !liveIDs.contains(String(id)) else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     func apply(_ image: CGImage, to screen: NSScreen) {
         flip ^= 1
         let file = dir.appendingPathComponent("desk-\(screen.vinylID)-\(flip).png")

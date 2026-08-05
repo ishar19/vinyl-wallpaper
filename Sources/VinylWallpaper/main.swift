@@ -176,14 +176,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var needsStage: Bool { spinEnabled || lyricsEnabled }
 
     private func syncStages() {
+        // Prune before the early return: stale frames should be cleaned up even when
+        // we're running as a plain still wallpaper with no live layer.
+        let live = Set(NSScreen.screens.map(\.vinylID))
+        wallpaper.pruneWallpapers(keeping: live)
+
         guard needsStage else {
             stages.values.forEach { $0.hide() }
             stages.removeAll()
             return
         }
-        var live = Set<String>()
         for screen in NSScreen.screens {
-            live.insert(screen.vinylID)
             if let stage = stages[screen.vinylID] {
                 stage.reposition(to: screen)
             } else {
@@ -339,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let options = RenderOptions(pixelSize: target.pixelSize,
                                             progress: progress, parked: parked)
                 guard let layers = self.renderer.renderLayers(artwork: cover, options: options),
-                      let flat = self.renderer.render(artwork: cover, options: options)
+                      let flat = self.renderer.flatten(layers, pixelSize: target.pixelSize)
                 else { continue }
 
                 DispatchQueue.main.async {

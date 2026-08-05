@@ -54,6 +54,21 @@ struct VinylRenderer {
         )
     }
 
+    /// Layer frames are snapped to whole pixels. A fractional frame makes every blit
+    /// resample, which visibly softens the grooves — and the record has to land on the
+    /// same rect whether it came from a full scene render or an arm-only update.
+    private func recordFrame(_ scene: Scene) -> CGRect {
+        let side = (scene.discRadius * 2).rounded(.up) + 2
+        return CGRect(x: (scene.platterCenter.x - side / 2).rounded(),
+                      y: (scene.platterCenter.y - side / 2).rounded(),
+                      width: side, height: side)
+    }
+
+    private func armFrame(_ scene: Scene) -> CGRect {
+        scene.plinth.insetBy(dx: -scene.plinth.height * 0.06,
+                             dy: -scene.plinth.height * 0.06).integral
+    }
+
     // MARK: Entry point
 
     func render(artwork: CGImage, options: RenderOptions) -> CGImage? {
@@ -126,28 +141,27 @@ struct VinylRenderer {
         guard let backdrop = backdropCtx.makeImage() else { return nil }
 
         // --- the record, drawn centred in its own square canvas ---
-        let R = scene.discRadius
-        let side = Int((R * 2).rounded(.up)) + 2
-        guard let discCtx = transparentContext(width: side, height: side) else { return nil }
-        drawDisc(discCtx, center: CGPoint(x: Double(side) / 2, y: Double(side) / 2),
-                 radius: R, artwork: artwork)
+        let discRect = recordFrame(scene)
+        guard let discCtx = transparentContext(width: Int(discRect.width),
+                                              height: Int(discRect.height)) else { return nil }
+        // Draw the disc about the frame's true centre, so rotation stays concentric even
+        // after the frame is snapped to the pixel grid.
+        drawDisc(discCtx, center: CGPoint(x: scene.platterCenter.x - discRect.minX,
+                                          y: scene.platterCenter.y - discRect.minY),
+                 radius: scene.discRadius, artwork: artwork)
         guard let record = discCtx.makeImage() else { return nil }
-        let recordFrame = CGRect(x: scene.platterCenter.x - Double(side) / 2,
-                                 y: scene.platterCenter.y - Double(side) / 2,
-                                 width: Double(side), height: Double(side))
 
         // --- the tonearm, in a canvas the size of the plinth ---
-        let armFrame = scene.plinth.insetBy(dx: -scene.plinth.height * 0.06,
-                                            dy: -scene.plinth.height * 0.06)
-        guard let armCtx = transparentContext(width: Int(armFrame.width.rounded(.up)),
-                                             height: Int(armFrame.height.rounded(.up)))
+        let armRect = armFrame(scene)
+        guard let armCtx = transparentContext(width: Int(armRect.width),
+                                              height: Int(armRect.height))
         else { return nil }
-        armCtx.translateBy(x: -armFrame.minX, y: -armFrame.minY)
+        armCtx.translateBy(x: -armRect.minX, y: -armRect.minY)
         drawTonearm(armCtx, scene, options: options)
         guard let arm = armCtx.makeImage() else { return nil }
 
-        return SceneLayers(backdrop: backdrop, record: record, recordFrame: recordFrame,
-                           arm: arm, armFrame: armFrame)
+        return SceneLayers(backdrop: backdrop, record: record, recordFrame: discRect,
+                           arm: arm, armFrame: armRect)
     }
 
     /// Renders the current lyric line (and a dimmer preview of the next) into the empty
@@ -166,9 +180,9 @@ struct VinylRenderer {
         guard bandTop - bandBottom > pixelSize.height * 0.045 else { return nil }
 
         let frame = CGRect(x: 0, y: bandBottom,
-                           width: pixelSize.width, height: bandTop - bandBottom)
-        guard let ctx = transparentContext(width: Int(frame.width.rounded(.up)),
-                                           height: Int(frame.height.rounded(.up)))
+                           width: pixelSize.width, height: bandTop - bandBottom).integral
+        guard let ctx = transparentContext(width: Int(frame.width),
+                                           height: Int(frame.height))
         else { return nil }
 
         let bodySize = min(pixelSize.height * 0.0345, frame.height * 0.34)
@@ -213,10 +227,9 @@ struct VinylRenderer {
         let h = Int(options.pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
         let scene = layout(for: CGSize(width: w, height: h))
-        let frame = scene.plinth.insetBy(dx: -scene.plinth.height * 0.06,
-                                         dy: -scene.plinth.height * 0.06)
-        guard let ctx = transparentContext(width: Int(frame.width.rounded(.up)),
-                                           height: Int(frame.height.rounded(.up)))
+        let frame = armFrame(scene)
+        guard let ctx = transparentContext(width: Int(frame.width),
+                                           height: Int(frame.height))
         else { return nil }
         ctx.translateBy(x: -frame.minX, y: -frame.minY)
         drawTonearm(ctx, scene, options: options)
@@ -260,6 +273,26 @@ struct VinylRenderer {
             ctx.fillCircle(center: c, radius: R, color: rgb(17, 17, 21))
         }
         drawDisc(ctx, center: c, radius: R, artwork: nil)
+        return ctx.makeImage()
+    }
+
+    /// Flattens already-rendered layers into one image for the still desktop picture.
+    /// Compositing three finished layers is a handful of blits; re-running `render` would
+    /// repeat the per-pixel desk pass, which is the expensive part of the whole scene.
+    /// This also makes the still frame match the live stage exactly, since it stacks the
+    /// same layers in the same order.
+    func flatten(_ layers: SceneLayers, pixelSize: CGSize) -> CGImage? {
+        let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
+        guard w > 0, h > 0,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(layers.backdrop, in: CGRect(origin: .zero, size: pixelSize))
+        ctx.draw(layers.record, in: layers.recordFrame)
+        ctx.draw(layers.arm, in: layers.armFrame)
         return ctx.makeImage()
     }
 
