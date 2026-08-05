@@ -12,8 +12,8 @@ in step with the music.
 Three backgrounds: a sunlit **Walnut** desk; **Midnight**, a dark room tinted by the
 colour of whatever's playing, the way Spotify's now-playing view takes its gradient from
 the artwork; **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs; **Blueprint**, the
-deck as a technical drawing; and **Ambient**, where the cover itself, blurred out, becomes
-the whole room.
+deck as a technical drawing; **Ambient**, where the cover itself, blurred out, becomes the
+whole room; and **Noir**, a silver-gelatin photograph of the scene under venetian blinds.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -52,7 +52,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), or *Ambient* (the blurred cover fills the screen). |
+| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), or *Noir* (monochrome, under blinds). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -93,6 +93,24 @@ catenary droop is the whole difference between a web and a dartboard — with sp
 and lengths jittered from a fixed hash, and deliberately unequal corners, because four
 matching webs read as wallpaper repeat instead of something spun in the room. It uses no
 Marvel artwork: webs, halftone and a comic palette are the whole recipe.
+
+**Noir** (`Noir.swift`) is a monochrome *photograph* of the scene rather than a restyling
+of it: the ordinary scene is drawn, then every layer is toned to silver — an S-curve for
+crushed blacks and hot highlights, plus a split tone that warms highlights and cools
+shadows, which is what separates a photograph from a greyscale conversion — and then lit.
+
+The lighting is its own pass above the whole scene, and it has to be. Baking hard blind
+shadows into the record would make the bars rotate with the platter; baking them into the
+backdrop alone would leave them stopping dead at the record's edge. So there's a fourth
+layer above the arm and below the lyrics, carrying blind shadows, a tungsten key light,
+film grain and the vignette in one translucent sheet. It holds both darkening *and*
+brightening in a single normal-blended image — black pixels with alpha in the shadow bars,
+warm-white in the lit ones — which is why its values are written premultiplied.
+
+Noir gets its own plain desk rather than reusing the wood: the wood's strong vertical
+grain fought the diagonal bars, and two competing directional textures read as curtains.
+The lyric line is deliberately *not* toned, since it's the one element that has to stay
+legible whatever the lighting is doing.
 
 **Ambient** takes the whole background from the artwork rather than one colour from it.
 The blur is a 20×20 downsample sampled bilinearly — far cheaper than a real Gaussian and

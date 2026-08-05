@@ -118,7 +118,21 @@ struct VinylRenderer {
         drawTonearm(ctx, scene, options: options)
         drawControls(ctx, scene, options: options)
 
-        return ctx.makeImage()
+        guard let flat = ctx.makeImage() else { return nil }
+        guard options.theme.isMonochrome else { return flat }
+        guard let toned = noirTone(flat),
+              let lit = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return flat }
+        let full = CGRect(origin: .zero, size: options.pixelSize)
+        lit.draw(toned, in: full)
+        if let overlay = renderNoirLight(pixelSize: options.pixelSize, scene: scene) {
+            lit.draw(overlay, in: full)
+        }
+        return lit.makeImage() ?? flat
     }
 
     /// The same scene split into three pieces so Core Animation can spin the record
@@ -130,6 +144,9 @@ struct VinylRenderer {
         var recordFrame: CGRect
         var arm: CGImage
         var armFrame: CGRect
+        /// Full-screen lighting pass drawn above the scene — Noir's blind shadows. Static,
+        /// so the bars don't turn with the record.
+        var overlay: CGImage?
     }
 
     func renderLayers(artwork: CGImage, options: RenderOptions) -> SceneLayers? {
@@ -195,8 +212,17 @@ struct VinylRenderer {
         }
         guard let arm = armCtx.makeImage() else { return nil }
 
+        if options.theme.isMonochrome {
+            guard let tonedBackdrop = noirTone(backdrop),
+                  let tonedRecord = noirTone(record),
+                  let tonedArm = noirTone(arm) else { return nil }
+            return SceneLayers(backdrop: tonedBackdrop, record: tonedRecord,
+                               recordFrame: discRect, arm: tonedArm, armFrame: armRect,
+                               overlay: renderNoirLight(pixelSize: options.pixelSize,
+                                                        scene: scene))
+        }
         return SceneLayers(backdrop: backdrop, record: record, recordFrame: discRect,
-                           arm: arm, armFrame: armRect)
+                           arm: arm, armFrame: armRect, overlay: nil)
     }
 
     /// Renders the current lyric line (and a dimmer preview of the next) into the empty
@@ -251,6 +277,8 @@ struct VinylRenderer {
             }
         }
 
+        // Deliberately not toned for Noir: the lyric line is the one element that has to
+        // stay legible regardless of what the lighting pass is doing.
         guard let image = ctx.makeImage() else { return nil }
         return (image, frame)
     }
@@ -273,6 +301,7 @@ struct VinylRenderer {
             drawTonearm(ctx, scene, options: options)
         }
         guard let image = ctx.makeImage() else { return nil }
+        if options.theme.isMonochrome, let toned = noirTone(image) { return (toned, frame) }
         return (image, frame)
     }
 
@@ -332,6 +361,9 @@ struct VinylRenderer {
         ctx.draw(layers.backdrop, in: CGRect(origin: .zero, size: pixelSize))
         ctx.draw(layers.record, in: layers.recordFrame)
         ctx.draw(layers.arm, in: layers.armFrame)
+        if let overlay = layers.overlay {
+            ctx.draw(overlay, in: CGRect(origin: .zero, size: pixelSize))
+        }
         return ctx.makeImage()
     }
 
@@ -353,6 +385,8 @@ struct VinylRenderer {
         switch options.theme {
         case .walnut:
             drawWoodDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
+        case .noir:
+            drawNoirDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         case .midnight:
             drawMidnightDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow,
                              scene: scene, accent: options.accent)
@@ -576,6 +610,29 @@ struct VinylRenderer {
                 o[0] = UInt8(min(max(r, 0), 255))
                 o[1] = UInt8(min(max(g, 0), 255))
                 o[2] = UInt8(min(max(b, 0), 255))
+                o[3] = 255
+            }
+        }
+    }
+
+    /// A plain surface for Noir. The wood desk's strong vertical grain fought the
+    /// diagonal blind bars — two competing directional textures read as curtains — so this
+    /// stays deliberately smooth and lets the lighting pass supply all the drama.
+    private func drawNoirDesk(into px: UnsafeMutablePointer<UInt8>,
+                              width w: Int, height h: Int, bytesPerRow: Int) {
+        let fw = Double(w), fh = Double(h)
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh
+            let row = px + y * bytesPerRow
+            for x in 0..<w {
+                let u = Double(x) / fw
+                // Broad, non-directional mottling only — a swept concrete floor.
+                let broad = fbm(u * 2.6 + v * 1.7, octaves: 3, seed: 131) - 0.5
+                let fine = valueNoise((u * fw * 0.5 + v * 311), seed: 47) - 0.5
+                let base = 74.0 + broad * 22 + fine * 5
+                let o = row + x * 4
+                let level = UInt8(min(max(base, 0), 255))
+                o[0] = level; o[1] = level; o[2] = UInt8(min(max(base * 1.04, 0), 255))
                 o[3] = 255
             }
         }

@@ -7,6 +7,7 @@ enum Theme: String, CaseIterable {
     case webs
     case blueprint
     case ambient
+    case noir
 
     var displayName: String {
         switch self {
@@ -15,10 +16,11 @@ enum Theme: String, CaseIterable {
         case .webs: return "Webs"
         case .blueprint: return "Blueprint"
         case .ambient: return "Ambient"
+        case .noir: return "Noir"
         }
     }
 
-    var isDark: Bool { self != .walnut }
+    var isDark: Bool { self != .walnut && self != .noir }
 
     /// Midnight borrows the cover's colour; Webs commits to its own comic palette,
     /// because the point of it is the palette.
@@ -36,6 +38,10 @@ enum Theme: String, CaseIterable {
     /// Blueprint replaces the whole scene rather than restyling it, because line work
     /// shares no primitives with the photoreal path.
     var drawsAsLineWork: Bool { self == .blueprint }
+
+    /// Noir renders the ordinary scene, then tones every layer to silver and lays a
+    /// lighting pass over the top.
+    var isMonochrome: Bool { self == .noir }
 }
 
 /// A tiny thumbnail of the cover, sampled bilinearly to produce the Ambient wash.

@@ -14,6 +14,7 @@ final class DesktopStage {
     private let backdropLayer = CALayer()
     private let recordLayer = CALayer()
     private let armLayer = CALayer()
+    private let overlayLayer = CALayer()
     private let lyricLayer = CALayer()
     private var spinning = false
 
@@ -38,7 +39,7 @@ final class DesktopStage {
         window.contentView = view
 
         root.backgroundColor = NSColor.black.cgColor
-        for layer in [backdropLayer, recordLayer, armLayer, lyricLayer] {
+        for layer in [backdropLayer, recordLayer, armLayer, overlayLayer, lyricLayer] {
             layer.masksToBounds = false
             layer.isOpaque = false
             root.addSublayer(layer)
@@ -65,7 +66,7 @@ final class DesktopStage {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        for layer in [root, backdropLayer, recordLayer, armLayer, lyricLayer] {
+        for layer in [root, backdropLayer, recordLayer, armLayer, overlayLayer, lyricLayer] {
             layer.contentsScale = scale
         }
         root.frame = CGRect(origin: .zero, size: window.frame.size)
@@ -78,6 +79,9 @@ final class DesktopStage {
 
         armLayer.contents = layers.arm
         armLayer.frame = layers.armFrame.dividedBy(scale)
+
+        overlayLayer.contents = layers.overlay
+        overlayLayer.frame = root.bounds
 
         CATransaction.commit()
     }
