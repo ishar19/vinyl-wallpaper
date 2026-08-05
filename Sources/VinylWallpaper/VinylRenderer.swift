@@ -89,7 +89,7 @@ struct VinylRenderer {
         let scene = layout(for: CGSize(width: w, height: h))
         drawDesk(into: buffer.assumingMemoryBound(to: UInt8.self),
                  width: w, height: h, bytesPerRow: bytesPerRow,
-                 scene: scene, options: options)
+                 scene: scene, options: options, artwork: artwork)
 
         guard let ctx = CGContext(
             data: buffer, width: w, height: h, bitsPerComponent: 8,
@@ -144,7 +144,7 @@ struct VinylRenderer {
         defer { free(buffer) }
         drawDesk(into: buffer.assumingMemoryBound(to: UInt8.self),
                  width: w, height: h, bytesPerRow: bytesPerRow,
-                 scene: scene, options: options)
+                 scene: scene, options: options, artwork: artwork)
         guard let backdropCtx = CGContext(
             data: buffer, width: w, height: h, bitsPerComponent: 8,
             bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -349,7 +349,7 @@ struct VinylRenderer {
 
     private func drawDesk(into px: UnsafeMutablePointer<UInt8>,
                           width w: Int, height h: Int, bytesPerRow: Int,
-                          scene: Scene, options: RenderOptions) {
+                          scene: Scene, options: RenderOptions, artwork: CGImage?) {
         switch options.theme {
         case .walnut:
             drawWoodDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
@@ -360,6 +360,9 @@ struct VinylRenderer {
             drawWebDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow, scene: scene)
         case .blueprint:
             drawBlueprintPaper(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
+        case .ambient:
+            drawAmbientDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow,
+                            scene: scene, artwork: artwork, accent: options.accent)
         }
     }
 
@@ -568,6 +571,92 @@ struct VinylRenderer {
                 let rad = sqrt(vx * vx * 0.9 + vy * vy)
                 let fade = 1 - 0.55 * smoothstep(0.55, 1.45, rad)
                 r *= fade; g *= fade; b *= fade
+
+                let o = row + x * 4
+                o[0] = UInt8(min(max(r, 0), 255))
+                o[1] = UInt8(min(max(g, 0), 255))
+                o[2] = UInt8(min(max(b, 0), 255))
+                o[3] = 255
+            }
+        }
+    }
+
+    /// The cover itself, blurred out to fill the screen — the room is lit by the record
+    /// on the deck. The blur is a 20×20 downsample sampled bilinearly, which is both far
+    /// cheaper than a real Gaussian and indistinguishable at this scale.
+    private func drawAmbientDesk(into px: UnsafeMutablePointer<UInt8>,
+                                 width w: Int, height h: Int, bytesPerRow: Int,
+                                 scene: Scene, artwork: CGImage?, accent: Accent) {
+        let fw = Double(w), fh = Double(h)
+        guard let artwork else {
+            // No cover yet: a plain dark field rather than a flash of black.
+            for y in 0..<h {
+                let row = px + y * bytesPerRow
+                for x in 0..<w {
+                    let o = row + x * 4
+                    o[0] = 18; o[1] = 18; o[2] = 22; o[3] = 255
+                }
+            }
+            return
+        }
+        let wash = CoverWash(artwork)
+
+        // Cover-crop the square artwork into the display's aspect, so the wash fills the
+        // screen without letterboxing or squashing.
+        let landscape = fw >= fh
+        let shrink = landscape ? fh / fw : fw / fh
+
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh
+            let row = px + y * bytesPerRow
+            let sv = landscape ? (v - 0.5) * shrink + 0.5 : v
+
+            for x in 0..<w {
+                let u = Double(x) / fw
+                let su = landscape ? u : (u - 0.5) * shrink + 0.5
+
+                var (r, g, b) = wash.sample(su, sv)
+
+                // Averaging washes colour out, so put some back before darkening.
+                let lum = 0.30 * r + 0.59 * g + 0.11 * b
+                let saturation = 1.35
+                r = lum + (r - lum) * saturation
+                g = lum + (g - lum) * saturation
+                b = lum + (b - lum) * saturation
+
+                // Dim hard: the scene and the lyric line have to read on top of this.
+                // Deeper toward the bottom, so the desk feels like it recedes.
+                let depth = 0.30 + 0.24 * smoothstep(0.0, 1.0, v)
+                r *= depth; g *= depth; b *= depth
+
+                // A pale cover would otherwise light the room brightly enough that the
+                // dimmed next-lyric loses contrast. Compress above a ceiling rather than
+                // clamping, so bright covers still read as brighter — just not unusably.
+                let lit = 0.30 * r + 0.59 * g + 0.11 * b
+                let ceiling = 78.0
+                if lit > ceiling {
+                    let k = (ceiling + (lit - ceiling) * 0.22) / lit
+                    r *= k; g *= k; b *= k
+                }
+
+                // Lift a little behind the deck, as though the record catches the light.
+                let dx = (u - scene.platterCenter.x / fw) * (fw / fh)
+                let dy = v - scene.platterCenter.y / fh
+                let bloom = pow(1 - clamp01(sqrt(dx * dx + dy * dy) / 0.95), 2.2) * 0.30
+                r += accent.r * bloom * 0.30
+                g += accent.g * bloom * 0.30
+                b += accent.b * bloom * 0.32
+
+                // Vignette.
+                let vx = (u - 0.5) * 2, vy = (v - 0.5) * 2
+                let rad = sqrt(vx * vx * 0.88 + vy * vy)
+                let fade = 1 - 0.52 * smoothstep(0.48, 1.40, rad)
+                r *= fade; g *= fade; b *= fade
+
+                // Fine dither. A 20-cell wash stretched over 4K bands badly in 8-bit,
+                // and a little noise is what hides the steps.
+                let grain = (hashToUnit(y &* 5051 &+ x) - 0.5) * 3.4
+                r += grain; g += grain; b += grain
 
                 let o = row + x * 4
                 o[0] = UInt8(min(max(r, 0), 255))

@@ -83,14 +83,23 @@ private struct PanelView: View {
 
             Divider()
 
-            Picker("", selection: Binding(get: { state.theme },
-                                          set: { state.theme = $0; state.onTheme($0) })) {
-                ForEach(Theme.allCases, id: \.self) { option in
-                    Text(option.displayName).tag(option)
+            // A dropdown rather than a segmented control: five themes no longer fit
+            // across 320pt without truncating the longer names.
+            HStack {
+                Text("Background")
+                Spacer()
+                Picker("", selection: Binding(get: { state.theme },
+                                              set: { state.theme = $0; state.onTheme($0) })) {
+                    ForEach(Theme.allCases, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
                 }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .font(.system(size: 12))
+            .controlSize(.small)
 
             VStack(alignment: .leading, spacing: 10) {
                 // Bindings that notify on write, rather than onChange — that spelling

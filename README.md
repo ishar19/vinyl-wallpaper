@@ -11,8 +11,9 @@ in step with the music.
 
 Three backgrounds: a sunlit **Walnut** desk; **Midnight**, a dark room tinted by the
 colour of whatever's playing, the way Spotify's now-playing view takes its gradient from
-the artwork; **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs; and **Blueprint**,
-the deck as a technical drawing.
+the artwork; **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs; **Blueprint**, the
+deck as a technical drawing; and **Ambient**, where the cover itself, blurred out, becomes
+the whole room.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -51,7 +52,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), or *Blueprint* (technical drawing). |
+| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), or *Ambient* (the blurred cover fills the screen). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -92,6 +93,15 @@ catenary droop is the whole difference between a web and a dartboard — with sp
 and lengths jittered from a fixed hash, and deliberately unequal corners, because four
 matching webs read as wallpaper repeat instead of something spun in the room. It uses no
 Marvel artwork: webs, halftone and a comic palette are the whole recipe.
+
+**Ambient** takes the whole background from the artwork rather than one colour from it.
+The blur is a 20×20 downsample sampled bilinearly — far cheaper than a real Gaussian and
+indistinguishable once it's stretched across a screen. Three things it needs to be
+usable: saturation is pushed back up because averaging washes colour out; highlights are
+*compressed* above a luminance ceiling, since a pale cover would otherwise light the room
+brightly enough that the dimmed next-lyric loses contrast (compressed rather than clamped,
+so bright covers still read as brighter); and a little per-pixel dither, because a 20-cell
+wash stretched over 4K bands badly in 8-bit.
 
 **Blueprint** (`Blueprint.swift`) — white line work on Prussian blue: graph grid, sheet
 border, dimension lines with arrowheads, dash-dot centre marks, section hatching, leader

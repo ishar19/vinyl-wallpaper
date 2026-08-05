@@ -6,6 +6,7 @@ enum Theme: String, CaseIterable {
     case midnight
     case webs
     case blueprint
+    case ambient
 
     var displayName: String {
         switch self {
@@ -13,6 +14,7 @@ enum Theme: String, CaseIterable {
         case .midnight: return "Midnight"
         case .webs: return "Webs"
         case .blueprint: return "Blueprint"
+        case .ambient: return "Ambient"
         }
     }
 
@@ -20,7 +22,7 @@ enum Theme: String, CaseIterable {
 
     /// Midnight borrows the cover's colour; Webs commits to its own comic palette,
     /// because the point of it is the palette.
-    var derivesAccentFromArtwork: Bool { self == .midnight }
+    var derivesAccentFromArtwork: Bool { self == .midnight || self == .ambient }
 
     /// Fixed accent for themes that don't sample the artwork.
     var fixedAccent: Accent? {
@@ -34,6 +36,62 @@ enum Theme: String, CaseIterable {
     /// Blueprint replaces the whole scene rather than restyling it, because line work
     /// shares no primitives with the photoreal path.
     var drawsAsLineWork: Bool { self == .blueprint }
+}
+
+/// A tiny thumbnail of the cover, sampled bilinearly to produce the Ambient wash.
+/// Downsampling to a handful of cells and interpolating back up *is* the blur — a huge
+/// Gaussian would cost far more and land in the same place.
+struct CoverWash {
+    static let n = 20
+    private var cells: [Double]     // n * n * 3, straight RGB 0...255
+
+    init(_ image: CGImage) {
+        let n = Self.n
+        let bpr = n * 4
+        var buf = [UInt8](repeating: 0, count: n * bpr)
+        buf.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(data: raw.baseAddress, width: n, height: n,
+                                      bitsPerComponent: 8, bytesPerRow: bpr,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                  CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return }
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
+        }
+        // Row 0 of the buffer is the top of the image; flip so v = 0 is the bottom,
+        // matching the renderer's coordinate space.
+        cells = [Double](repeating: 0, count: n * n * 3)
+        for row in 0..<n {
+            for col in 0..<n {
+                let src = (row * n + col) * 4
+                let dst = ((n - 1 - row) * n + col) * 3
+                cells[dst] = Double(buf[src])
+                cells[dst + 1] = Double(buf[src + 1])
+                cells[dst + 2] = Double(buf[src + 2])
+            }
+        }
+    }
+
+    /// Bilinear sample at normalised (u, v), v measured from the bottom.
+    func sample(_ u: Double, _ v: Double) -> (r: Double, g: Double, b: Double) {
+        let n = Self.n
+        let fx = min(max(u, 0), 1) * Double(n - 1)
+        let fy = min(max(v, 0), 1) * Double(n - 1)
+        let x0 = Int(fx), y0 = Int(fy)
+        let x1 = min(x0 + 1, n - 1), y1 = min(y0 + 1, n - 1)
+        let tx = fx - Double(x0), ty = fy - Double(y0)
+
+        func at(_ x: Int, _ y: Int, _ c: Int) -> Double { cells[(y * n + x) * 3 + c] }
+        var out = (r: 0.0, g: 0.0, b: 0.0)
+        for c in 0..<3 {
+            let top = lerp(at(x0, y1, c), at(x1, y1, c), tx)
+            let bottom = lerp(at(x0, y0, c), at(x1, y0, c), tx)
+            let value = lerp(bottom, top, ty)
+            if c == 0 { out.r = value } else if c == 1 { out.g = value } else { out.b = value }
+        }
+        return out
+    }
 }
 
 /// An accent colour pulled from the album art, used to tint the dark theme the way
