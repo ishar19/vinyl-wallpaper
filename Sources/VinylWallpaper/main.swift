@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let renderer = VinylRenderer()
     private let wallpaper = WallpaperSetter()
     private let panel = ControlPanel()
+    private let lyricsProvider = LyricsProvider()
 
     private var statusItem: NSStatusItem!
     private var timer: Timer?
@@ -38,6 +39,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// False after "Restore previous wallpaper": we stay out of the way until asked back.
     private var isActive = true
 
+    // Lyrics
+    private var clock = PlaybackClock()
+    private var lyrics: Lyrics?
+    private var lyricsTrackID = ""
+    private var shownLyricIndex: Int??      // nil = nothing shown yet
+    private var lyricTimer: Timer?
+
     /// Steps the needle takes across a side. Coarse on purpose — each step redraws
     /// the arm layer.
     private let needleSteps = 24
@@ -50,6 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var spinEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "spinRecord") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "spinRecord") }
+    }
+
+    private var lyricsEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "showLyrics") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showLyrics") }
     }
 
     // MARK: Lifecycle
@@ -82,6 +95,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.tick()
         }
         timer?.tolerance = 0.5
+
+        // Lyrics need finer granularity than the 2s Spotify poll, but only arithmetic:
+        // the position comes from a local clock, not from another AppleScript call.
+        lyricTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.updateLyricLine()
+        }
+        lyricTimer?.tolerance = 0.1
+
         tick()
     }
 
@@ -95,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let s = panel.state
         s.spin = spinEnabled
         s.needle = followNeedle
+        s.lyrics = lyricsEnabled
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.onSpin = { [weak self] on in
             guard let self, on != self.spinEnabled else { return }
@@ -103,6 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.onNeedle = { [weak self] on in
             guard let self, on != self.followNeedle else { return }
             self.toggleNeedle()
+        }
+        s.onLyrics = { [weak self] on in
+            guard let self, on != self.lyricsEnabled else { return }
+            self.toggleLyrics()
         }
         s.onLaunchAtLogin = { [weak self] want in self?.setLaunchAtLogin(want) }
         s.onRedraw = { [weak self] in self?.forceRedraw() }
@@ -117,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let s = panel.state
         s.spin = spinEnabled
         s.needle = followNeedle
+        s.lyrics = lyricsEnabled
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.active = isActive
         if let np = nowPlaying {
@@ -132,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        lyricTimer?.invalidate()
         stages.values.forEach { $0.hide() }
     }
 
@@ -143,8 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The live desktop layer backs both the spinning record and the lyric line, so it
+    /// has to exist if either is switched on — not just for spinning.
+    private var needsStage: Bool { spinEnabled || lyricsEnabled }
+
     private func syncStages() {
-        guard spinEnabled else {
+        guard needsStage else {
             stages.values.forEach { $0.hide() }
             stages.removeAll()
             return
@@ -199,7 +231,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if trackChanged { rebuildMenu() }
 
         // The record turns whenever the music is playing.
-        stages.values.forEach { $0.setSpinning(np.isPlaying) }
+        stages.values.forEach { $0.setSpinning(spinEnabled && np.isPlaying) }
+
+        // Re-anchor every poll: this corrects for drift and catches seeks.
+        clock.anchor(position: np.position, playing: np.isPlaying)
+        refreshLyrics(for: np, trackChanged: trackChanged)
 
         let list = targets()
         let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
@@ -218,6 +254,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dlog("needle: bucket \(bucket) playing=\(np.isPlaying)")
             armKey = newArmKey
             rebuildArm(targets: list, progress: needleProgress(bucket), parked: !np.isPlaying)
+        }
+    }
+
+    // MARK: Lyrics
+
+    private func refreshLyrics(for track: NowPlaying, trackChanged: Bool) {
+        if trackChanged || track.trackID != lyricsTrackID {
+            lyricsTrackID = track.trackID
+            lyrics = nil
+            shownLyricIndex = nil
+            clearLyricLayers()
+        }
+        guard lyricsEnabled else { return }
+
+        // `nil` outer means "still fetching"; `.some(nil)` means "none exist".
+        if let resolved = lyricsProvider.lyrics(for: track, completion: { [weak self] fetched in
+            guard let self, track.trackID == self.lyricsTrackID else { return }
+            self.lyrics = fetched
+            self.shownLyricIndex = nil
+            dlog("lyrics: \(fetched.map { "\($0.lines.count) lines" } ?? "none")")
+            self.updateLyricLine()
+        }) {
+            lyrics = resolved
+        }
+    }
+
+    /// Called at 4Hz. Cheap by design: it only reads a local clock and compares an index,
+    /// and re-renders only when the line actually changes.
+    private func updateLyricLine() {
+        guard isActive, lyricsEnabled, let lyrics, !stages.isEmpty else { return }
+
+        let index = lyrics.index(at: clock.position)
+        guard shownLyricIndex != .some(index) else { return }
+        shownLyricIndex = .some(index)
+
+        guard let current = lyrics.line(index) else {
+            clearLyricLayers()
+            return
+        }
+        dlog(String(format: "lyric @%.1fs: %@", clock.position, current))
+        let next = lyrics.line((index ?? -1) + 1)
+
+        let list = targets()
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            for target in list {
+                guard let rendered = self.renderer.renderLyrics(
+                    current: current, next: next, pixelSize: target.pixelSize) else { continue }
+                DispatchQueue.main.async {
+                    guard self.shownLyricIndex == .some(index) else { return }
+                    self.stages[target.id]?.setLyric(rendered.image, frame: rendered.frame,
+                                                     scale: target.scale)
+                }
+            }
+        }
+    }
+
+    private func clearLyricLayers() {
+        for target in targets() {
+            stages[target.id]?.setLyric(nil, frame: .zero, scale: target.scale)
         }
     }
 
@@ -340,6 +436,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         needle.toolTip = "Track the tonearm inward as the song plays"
         menu.addItem(needle)
 
+        let lyricsItem = NSMenuItem(title: "Show lyrics", action: #selector(toggleLyrics), keyEquivalent: "")
+        lyricsItem.target = self
+        lyricsItem.state = lyricsEnabled ? .on : .off
+        lyricsItem.toolTip = "Show the current line above the turntable, synced to the music"
+        menu.addItem(lyricsItem)
+
         let refresh = NSMenuItem(title: "Redraw now", action: #selector(forceRedraw), keyEquivalent: "r")
         refresh.target = self
         menu.addItem(refresh)
@@ -373,6 +475,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         forceRedraw()
     }
 
+    @objc private func toggleLyrics() {
+        lyricsEnabled.toggle()
+        shownLyricIndex = nil
+        syncStages()
+        if lyricsEnabled {
+            if let np = nowPlaying { refreshLyrics(for: np, trackChanged: false) }
+            updateLyricLine()
+        } else {
+            clearLyricLayers()
+        }
+        rebuildMenu()
+    }
+
     @objc private func toggleNeedle() {
         followNeedle.toggle()
         rebuildMenu()
@@ -381,7 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func forceRedraw() {
         isActive = true
-        if stages.isEmpty { syncStages() }
+        if stages.isEmpty && needsStage { syncStages() }
         sceneKey = ""
         armKey = ""
         tick()
@@ -484,10 +599,28 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
         FileHandle.standardError.write(Data("could not load cover: \(args[2])\n".utf8))
         exit(1)
     }
-    let options = RenderOptions(pixelSize: CGSize(width: width, height: height),
-                                progress: Double(mode) ?? 0, parked: mode == "parked")
-    guard let image = VinylRenderer().render(artwork: cover, options: options),
-          let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil)
+    let size = CGSize(width: width, height: height)
+    let options = RenderOptions(pixelSize: size, progress: Double(mode) ?? 0,
+                                parked: mode == "parked")
+    let renderer = VinylRenderer()
+    guard var image = renderer.render(artwork: cover, options: options) else { exit(1) }
+
+    // Optional trailing args: a lyric line and the following line, for checking type.
+    if args.count > 7, !args[7].isEmpty {
+        let next = args.count > 8 ? args[8] : nil
+        if let lyric = renderer.renderLyrics(current: args[7], next: next, pixelSize: size),
+           let ctx = CGContext(data: nil, width: Int(width), height: Int(height),
+                               bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                           CGBitmapInfo.byteOrder32Big.rawValue) {
+            ctx.draw(image, in: CGRect(origin: .zero, size: size))
+            ctx.draw(lyric.image, in: lyric.frame)
+            if let composited = ctx.makeImage() { image = composited }
+        }
+    }
+
+    guard let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil)
     else { exit(1) }
     CGImageDestinationAddImage(dest, image, nil)
     CGImageDestinationFinalize(dest)

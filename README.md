@@ -6,6 +6,9 @@ record. **When the music plays, the record actually spins at 33⅓ rpm**, and th
 tracks inward as the song progresses. Pause, and the platter stops where it is and the
 arm returns to its rest.
 
+**Time-synced lyrics** appear above the deck, the current line crossfading to the next
+in step with the music.
+
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
 
@@ -42,6 +45,7 @@ Available in both the menu bar and the panel:
 | --- | --- |
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
+| **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -63,12 +67,28 @@ window-blind shadows that desaturate and cool the wood rather than merely darken
 highlight runs along its length, and a tonearm whose stylus position is solved as a real
 circle-circle intersection, so the needle sweeps the arc a pivoted arm actually traces.
 
+**Lyrics** (`Lyrics.swift`) — fetched from [LRCLIB](https://lrclib.net), a free, key-less
+lyrics database that serves timestamped LRC. Exact lookup first; failing that, a search
+whose candidates are ranked by *duration proximity* rather than search rank — songs share
+titles, and a same-named track of a different length is a different song, so showing its
+words would be worse than showing none. Results (including "there are none") are cached
+on disk per track, so a replay never refetches.
+
+Polling Spotify every 2s is far too coarse to drive lyrics, so `PlaybackClock` anchors to
+a reported position and runs the clock locally, re-anchoring each poll to absorb drift and
+seeks. A 4Hz timer then compares the current line index — arithmetic only, no extra
+AppleScript calls — and re-renders solely when the line actually changes.
+
 **Putting it on screen** (`DesktopStage.swift`) — a borderless window pinned at
-`kCGDesktopWindowLevel`, below your icons and every app window, hosting three
-CALayers: a static backdrop, the record, and the tonearm. The record layer gets an
+`kCGDesktopWindowLevel`, below your icons and every app window, hosting four
+CALayers: a static backdrop, the record, the tonearm, and the lyric line. The record layer gets an
 infinite `transform.rotation.z` animation, so the spin runs on the render server at
 **0% app CPU**. Play/pause freezes and resumes the layer's own clock, which is why the
 platter holds its angle instead of snapping back to zero.
+
+Lyric swaps use a `CATransition`, not a property animation: `contents` holds a CGImage,
+which can't be interpolated, so animating the property suppresses the layer instead of
+fading it.
 
 The desktop picture itself is also set to a still frame of the same scene
 (`Wallpaper.swift`), so the album is still there if you quit the app or before the
@@ -78,6 +98,9 @@ on request.
 ## Notes
 
 - Spotify's CDN only exposes a 640px cover, so the big sleeve is upscaled from that.
+- Not every track has synced lyrics, and instrumentals correctly have none — the line
+  simply doesn't appear. Blank LRC lines are preserved, so the display clears during
+  instrumental breaks instead of holding a stale line.
 - Multi-display works: each screen gets its own stage, rendered at its own resolution,
   and re-laid-out when you plug or unplug something.
 - Ad-hoc signed, so the Automation permission is tied to the current build's signature —
@@ -91,6 +114,9 @@ Render a frame to a PNG without touching the desktop:
 ./.build/release/VinylWallpaper --preview <cover-url-or-path> out.png 3024 1964 0.25
 #                                                                     w    h    progress
 ./.build/release/VinylWallpaper --preview cover.jpg out.png 3024 1964 parked
+
+# Two trailing args composite a lyric line and the following line, for checking type:
+./.build/release/VinylWallpaper --preview cover.jpg out.png 3024 1890 0.3 "current line" "next line"
 ```
 
 The app icon is drawn by the same code — `build.sh` runs the binary's `--iconset` mode

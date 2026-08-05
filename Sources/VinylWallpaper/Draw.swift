@@ -130,16 +130,43 @@ extension CGContext {
         }
     }
 
+    /// `maxWidth` shrinks the type to fit (down to 62% of `size`) before falling back to
+    /// truncation — a long lyric should get smaller, not lose its ending.
     func drawText(_ string: String, centeredAt point: CGPoint, size: CGFloat,
-                  weight: NSFont.Weight = .regular, color: CGColor, kern: CGFloat = 0) {
-        let font = NSFont.systemFont(ofSize: size, weight: weight)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor(cgColor: color) ?? .white,
-            .kern: kern,
-        ]
-        let line = CTLineCreateWithAttributedString(
-            NSAttributedString(string: string, attributes: attrs))
+                  weight: NSFont.Weight = .regular, color: CGColor, kern: CGFloat = 0,
+                  maxWidth: CGFloat? = nil) {
+        func makeLine(_ text: String, _ pointSize: CGFloat) -> CTLine {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: pointSize, weight: weight),
+                .foregroundColor: NSColor(cgColor: color) ?? .white,
+                .kern: kern,
+            ]
+            return CTLineCreateWithAttributedString(
+                NSAttributedString(string: text, attributes: attrs))
+        }
+
+        var pointSize = size
+        var line = makeLine(string, pointSize)
+
+        if let maxWidth {
+            var width = CTLineGetBoundsWithOptions(line, .useOpticalBounds).width
+            // Try progressively smaller type first.
+            while width > maxWidth, pointSize > size * 0.62 {
+                pointSize *= 0.94
+                line = makeLine(string, pointSize)
+                width = CTLineGetBoundsWithOptions(line, .useOpticalBounds).width
+            }
+            // Still too long: trim from the end and ellipsize.
+            if width > maxWidth {
+                var text = string
+                while text.count > 4, width > maxWidth {
+                    text = String(text.dropLast(2))
+                    line = makeLine(text + "…", pointSize)
+                    width = CTLineGetBoundsWithOptions(line, .useOpticalBounds).width
+                }
+            }
+        }
+
         let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
         withState {
             textPosition = CGPoint(x: point.x - bounds.width / 2 - bounds.minX,

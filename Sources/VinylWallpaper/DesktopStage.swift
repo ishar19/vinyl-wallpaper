@@ -14,6 +14,7 @@ final class DesktopStage {
     private let backdropLayer = CALayer()
     private let recordLayer = CALayer()
     private let armLayer = CALayer()
+    private let lyricLayer = CALayer()
     private var spinning = false
 
     init(screen: NSScreen) {
@@ -37,7 +38,7 @@ final class DesktopStage {
         window.contentView = view
 
         root.backgroundColor = NSColor.black.cgColor
-        for layer in [backdropLayer, recordLayer, armLayer] {
+        for layer in [backdropLayer, recordLayer, armLayer, lyricLayer] {
             layer.masksToBounds = false
             layer.isOpaque = false
             root.addSublayer(layer)
@@ -64,7 +65,7 @@ final class DesktopStage {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        for layer in [root, backdropLayer, recordLayer, armLayer] {
+        for layer in [root, backdropLayer, recordLayer, armLayer, lyricLayer] {
             layer.contentsScale = scale
         }
         root.frame = CGRect(origin: .zero, size: window.frame.size)
@@ -89,6 +90,27 @@ final class DesktopStage {
         armLayer.contents = image
         armLayer.frame = frame.dividedBy(scale)
         CATransaction.commit()
+    }
+
+    /// Swaps the lyric line with a crossfade. Passing nil clears it — used when a track
+    /// has no lyrics, or when the feature is switched off.
+    func setLyric(_ image: CGImage?, frame: CGRect, scale: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lyricLayer.contentsScale = scale
+        if frame != .zero { lyricLayer.frame = frame.dividedBy(scale) }
+        CATransaction.commit()
+
+        // CATransition, not CABasicAnimation: `contents` holds a CGImage, which can't be
+        // interpolated — a property animation on it suppresses the layer instead of
+        // fading it. A transition cross-dissolves the rendered content, which is the
+        // effect we actually want.
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.34
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        lyricLayer.add(fade, forKey: "lyricFade")
+        lyricLayer.contents = image
     }
 
     func setSpinning(_ shouldSpin: Bool) {

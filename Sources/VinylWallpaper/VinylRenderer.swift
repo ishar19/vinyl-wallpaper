@@ -150,6 +150,62 @@ struct VinylRenderer {
                            arm: arm, armFrame: armFrame)
     }
 
+    /// Renders the current lyric line (and a dimmer preview of the next) into the empty
+    /// band above the turntable. That strip is chosen deliberately: the bottom of the
+    /// screen belongs to the Dock, and the middle is the scene itself.
+    func renderLyrics(current: String, next: String?,
+                      pixelSize: CGSize) -> (image: CGImage, frame: CGRect)? {
+        let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
+        guard w > 64, h > 64 else { return nil }
+        let scene = layout(for: pixelSize)
+
+        // Keep clear of the menu bar up top and the plinth below.
+        let menuBarAllowance = pixelSize.height * 0.028
+        let bandBottom = scene.plinth.maxY
+        let bandTop = pixelSize.height - menuBarAllowance
+        guard bandTop - bandBottom > pixelSize.height * 0.045 else { return nil }
+
+        let frame = CGRect(x: 0, y: bandBottom,
+                           width: pixelSize.width, height: bandTop - bandBottom)
+        guard let ctx = transparentContext(width: Int(frame.width.rounded(.up)),
+                                           height: Int(frame.height.rounded(.up)))
+        else { return nil }
+
+        let bodySize = min(pixelSize.height * 0.0345, frame.height * 0.34)
+        let nextSize = bodySize * 0.66
+        let centerX = frame.width / 2
+
+        // Anchor the block to the bottom of the band — just above the turntable — rather
+        // than centring it. Sitting near the deck reads as part of the scene; floating
+        // mid-band reads as a caption stuck under the menu bar.
+        let padding = bodySize * 0.85
+        let nextY = padding + nextSize / 2
+        let currentY = next == nil ? nextY : nextY + bodySize * 1.24
+
+        ctx.withState {
+            ctx.setShadow(offset: CGSize(width: 0, height: -bodySize * 0.05),
+                          blur: bodySize * 0.50,
+                          color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.70))
+            ctx.drawText(current, centeredAt: CGPoint(x: centerX, y: currentY),
+                         size: bodySize, weight: .semibold,
+                         color: rgb(255, 253, 247, 0.98), kern: bodySize * 0.005,
+                         maxWidth: frame.width * 0.78)
+        }
+        if let next {
+            ctx.withState {
+                ctx.setShadow(offset: CGSize(width: 0, height: -nextSize * 0.05),
+                              blur: nextSize * 0.50,
+                              color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.60))
+                ctx.drawText(next, centeredAt: CGPoint(x: centerX, y: nextY),
+                             size: nextSize, weight: .medium,
+                             color: rgb(255, 252, 245, 0.52), maxWidth: frame.width * 0.72)
+            }
+        }
+
+        guard let image = ctx.makeImage() else { return nil }
+        return (image, frame)
+    }
+
     /// Just the tonearm. Redrawn on its own as the needle tracks inward, which keeps
     /// the spinning record layer untouched.
     func renderArm(options: RenderOptions) -> (image: CGImage, frame: CGRect)? {

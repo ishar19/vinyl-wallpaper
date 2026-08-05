@@ -10,11 +10,13 @@ final class PanelState: ObservableObject {
     @Published var playing = false
     @Published var spin = true
     @Published var needle = true
+    @Published var lyrics = true
     @Published var launchAtLogin = false
     @Published var active = true
 
     var onSpin: (Bool) -> Void = { _ in }
     var onNeedle: (Bool) -> Void = { _ in }
+    var onLyrics: (Bool) -> Void = { _ in }
     var onLaunchAtLogin: (Bool) -> Void = { _ in }
     var onRedraw: () -> Void = {}
     var onToggleActive: () -> Void = {}
@@ -84,6 +86,7 @@ private struct PanelView: View {
                 // differs between macOS 13 and 14.
                 Toggle("Spin the record", isOn: binding(\.spin, state.onSpin))
                 Toggle("Follow the needle", isOn: binding(\.needle, state.onNeedle))
+                Toggle("Show lyrics", isOn: binding(\.lyrics, state.onLyrics))
                 Toggle("Open at Login", isOn: binding(\.launchAtLogin, state.onLaunchAtLogin))
             }
             .toggleStyle(.switch)
