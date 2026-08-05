@@ -9,6 +9,10 @@ arm returns to its rest.
 **Time-synced lyrics** appear above the deck, the current line crossfading to the next
 in step with the music.
 
+Two backgrounds: a sunlit **Walnut desk**, or **Midnight** — a dark room tinted by the
+colour of whatever's playing, the way Spotify's now-playing view takes its gradient from
+the artwork.
+
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
 
@@ -46,6 +50,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
+| **Background** | *Walnut desk* (sunlit wood) or *Midnight* (dark, tinted by the album's colour). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -66,6 +71,17 @@ window-blind shadows that desaturate and cool the wood rather than merely darken
 ~130 stroked circles with noisy alpha, chrome lit per-segment along the arm tube so the
 highlight runs along its length, and a tonearm whose stylus position is solved as a real
 circle-circle intersection, so the needle sweeps the arc a pivoted arm actually traces.
+
+**Themes** (`Theme.swift`) — the dark theme's accent is the dominant *chromatic* family
+of the cover, not its average, which on most artwork muddies to grey-brown. Pixels are
+hue-bucketed and weighted by saturation × brightness, so a small vivid area beats a large
+dull one — which is what the eye picks out too. Near-black and near-grey pixels are
+ignored as carrying no usable hue, and the result is nudged into a mid-bright, clearly
+saturated range so pale covers still tint the room and blown-out ones don't glare. An
+all-black cover has no dominant hue at all and degrades to a cool grey-blue.
+
+The dark desk stays a *surface* rather than a flat gradient: a faint brushed grain and a
+vignette are what stop a near-black desktop reading as "monitor off".
 
 **Lyrics** (`Lyrics.swift`) — fetched from [LRCLIB](https://lrclib.net), a free, key-less
 lyrics database that serves timestamped LRC. Exact lookup first; failing that, a search

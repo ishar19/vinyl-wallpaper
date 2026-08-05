@@ -60,6 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "spinRecord") }
     }
 
+    private var theme: Theme {
+        get { Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .walnut }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "theme") }
+    }
+
     private var lyricsEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "showLyrics") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "showLyrics") }
@@ -117,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.spin = spinEnabled
         s.needle = followNeedle
         s.lyrics = lyricsEnabled
+        s.theme = theme
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.onSpin = { [weak self] on in
             guard let self, on != self.spinEnabled else { return }
@@ -129,6 +135,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.onLyrics = { [weak self] on in
             guard let self, on != self.lyricsEnabled else { return }
             self.toggleLyrics()
+        }
+        s.onTheme = { [weak self] picked in
+            guard let self, picked != self.theme else { return }
+            self.setTheme(picked)
         }
         s.onLaunchAtLogin = { [weak self] want in self?.setLaunchAtLogin(want) }
         s.onRedraw = { [weak self] in self?.forceRedraw() }
@@ -144,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.spin = spinEnabled
         s.needle = followNeedle
         s.lyrics = lyricsEnabled
+        s.theme = theme
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.active = isActive
         if let np = nowPlaying {
@@ -244,7 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
             .joined(separator: ",")
 
-        let newSceneKey = "\(np.artworkURL)|\(geometry)"
+        let newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(geometry)"
         let bucket = followNeedle && np.isPlaying ? Int(np.progress * Double(needleSteps)) : 0
         let newArmKey = "\(np.isPlaying)|\(bucket)|\(followNeedle)|\(geometry)"
 
@@ -332,15 +343,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let url = np.artworkURL
         let parked = !np.isPlaying
 
+        let theme = self.theme
         renderQueue.async { [weak self] in
             guard let self, let cover = self.artwork.load(url) else {
                 dlog("artwork load failed")
                 return
             }
+            // One extraction per scene, not per display — it's the same cover.
+            let accent = theme.isDark ? Accent.from(cover) : .fallback
 
             for target in list {
                 let options = RenderOptions(pixelSize: target.pixelSize,
-                                            progress: progress, parked: parked)
+                                            progress: progress, parked: parked,
+                                            theme: theme, accent: accent)
                 guard let layers = self.renderer.renderLayers(artwork: cover, options: options),
                       let flat = self.renderer.flatten(layers, pixelSize: target.pixelSize)
                 else { continue }
@@ -365,11 +380,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         generation += 1
         let gen = generation
 
+        let theme = self.theme
         renderQueue.async { [weak self] in
             guard let self else { return }
             for target in list {
                 let options = RenderOptions(pixelSize: target.pixelSize,
-                                            progress: progress, parked: parked)
+                                            progress: progress, parked: parked, theme: theme)
                 guard let arm = self.renderer.renderArm(options: options) else { continue }
                 DispatchQueue.main.async {
                     guard gen == self.generation else { return }
@@ -422,6 +438,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
+        let background = NSMenuItem(title: "Background", action: nil, keyEquivalent: "")
+        let backgroundMenu = NSMenu()
+        for option in Theme.allCases {
+            let item = NSMenuItem(title: option.displayName,
+                                  action: #selector(pickTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == theme ? .on : .off
+            backgroundMenu.addItem(item)
+        }
+        background.submenu = backgroundMenu
+        menu.addItem(background)
+
         let openPanel = NSMenuItem(title: "Controls…", action: #selector(showPanel), keyEquivalent: ",")
         openPanel.target = self
         menu.addItem(openPanel)
@@ -470,6 +499,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showPanel() { panel.show() }
+
+    @objc private func pickTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let picked = Theme(rawValue: raw), picked != theme else { return }
+        setTheme(picked)
+    }
+
+    private func setTheme(_ picked: Theme) {
+        theme = picked
+        rebuildMenu()
+        forceRedraw()
+    }
 
     @objc private func toggleSpin() {
         spinEnabled.toggle()
@@ -603,8 +644,11 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
         exit(1)
     }
     let size = CGSize(width: width, height: height)
+    // VINYL_THEME=midnight to preview the dark theme.
+    let theme = Theme(rawValue: ProcessInfo.processInfo.environment["VINYL_THEME"] ?? "") ?? .walnut
     let options = RenderOptions(pixelSize: size, progress: Double(mode) ?? 0,
-                                parked: mode == "parked")
+                                parked: mode == "parked", theme: theme,
+                                accent: .from(cover))
     let renderer = VinylRenderer()
     guard var image = renderer.render(artwork: cover, options: options) else { exit(1) }
 

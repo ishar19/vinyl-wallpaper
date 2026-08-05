@@ -11,12 +11,14 @@ final class PanelState: ObservableObject {
     @Published var spin = true
     @Published var needle = true
     @Published var lyrics = true
+    @Published var theme: Theme = .walnut
     @Published var launchAtLogin = false
     @Published var active = true
 
     var onSpin: (Bool) -> Void = { _ in }
     var onNeedle: (Bool) -> Void = { _ in }
     var onLyrics: (Bool) -> Void = { _ in }
+    var onTheme: (Theme) -> Void = { _ in }
     var onLaunchAtLogin: (Bool) -> Void = { _ in }
     var onRedraw: () -> Void = {}
     var onToggleActive: () -> Void = {}
@@ -80,6 +82,15 @@ private struct PanelView: View {
             .frame(maxWidth: .infinity)
 
             Divider()
+
+            Picker("", selection: Binding(get: { state.theme },
+                                          set: { state.theme = $0; state.onTheme($0) })) {
+                ForEach(Theme.allCases, id: \.self) { option in
+                    Text(option.displayName).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
             VStack(alignment: .leading, spacing: 10) {
                 // Bindings that notify on write, rather than onChange — that spelling
