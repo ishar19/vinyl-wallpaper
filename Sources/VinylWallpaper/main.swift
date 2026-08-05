@@ -46,9 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var shownLyricIndex: Int??      // nil = nothing shown yet
     private var lyricTimer: Timer?
 
-    /// Steps the needle takes across a side. Coarse on purpose — each step redraws
-    /// the arm layer.
-    private let needleSteps = 24
+    /// Steps the needle takes across a side. Coarse on purpose — each step redraws the
+    /// arm layer. Much coarser for flat-composite themes, where there is no arm layer and
+    /// a step costs a whole scene rebuild; at Terminal's ~150 columns the difference
+    /// between 5 and 24 positions is barely visible anyway.
+    private var needleSteps: Int { theme.compositesFlat ? 5 : 24 }
 
     private var followNeedle: Bool {
         get { UserDefaults.standard.object(forKey: "followNeedle") as? Bool ?? true }
@@ -245,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if trackChanged { rebuildMenu() }
 
         // The record turns whenever the music is playing.
-        stages.values.forEach { $0.setSpinning(spinEnabled && np.isPlaying) }
+        stages.values.forEach { $0.setSpinning(spinEnabled && np.isPlaying && !theme.compositesFlat) }
 
         // Re-anchor every poll: this corrects for drift and catches seeks.
         clock.anchor(position: np.position, playing: np.isPlaying)
@@ -255,7 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
             .joined(separator: ",")
 
-        let newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(geometry)"
+        var newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(geometry)"
+        if theme.compositesFlat {
+            // No separate arm layer to update, so the needle position is part of the scene.
+            newSceneKey += "|arm\(followNeedle && np.isPlaying ? Int(np.progress * Double(needleSteps)) : 0)|\(np.isPlaying)"
+        }
         let bucket = followNeedle && np.isPlaying ? Int(np.progress * Double(needleSteps)) : 0
         let newArmKey = "\(np.isPlaying)|\(bucket)|\(followNeedle)|\(geometry)"
 
@@ -264,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sceneKey = newSceneKey
             armKey = newArmKey
             rebuildScene(np, targets: list, progress: needleProgress(bucket))
-        } else if newArmKey != armKey {
+        } else if newArmKey != armKey, !theme.compositesFlat {
             dlog("needle: bucket \(bucket) playing=\(np.isPlaying)")
             armKey = newArmKey
             rebuildArm(targets: list, progress: needleProgress(bucket), parked: !np.isPlaying)
@@ -311,11 +317,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let next = lyrics.line((index ?? -1) + 1)
 
         let list = targets()
+        let theme = self.theme
         renderQueue.async { [weak self] in
             guard let self else { return }
             for target in list {
                 guard let rendered = self.renderer.renderLyrics(
-                    current: current, next: next, pixelSize: target.pixelSize) else { continue }
+                    current: current, next: next, pixelSize: target.pixelSize,
+                    theme: theme) else { continue }
                 DispatchQueue.main.async {
                     guard self.shownLyricIndex == .some(index) else { return }
                     self.stages[target.id]?.setLyric(rendered.image, frame: rendered.frame,
@@ -661,7 +669,8 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
     // Optional trailing args: a lyric line and the following line, for checking type.
     if args.count > 7, !args[7].isEmpty {
         let next = args.count > 8 ? args[8] : nil
-        if let lyric = renderer.renderLyrics(current: args[7], next: next, pixelSize: size),
+        if let lyric = renderer.renderLyrics(current: args[7], next: next, pixelSize: size,
+                                             theme: theme),
            let ctx = CGContext(data: nil, width: Int(width), height: Int(height),
                                bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpace(name: CGColorSpace.sRGB)!,

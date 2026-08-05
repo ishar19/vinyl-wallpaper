@@ -46,6 +46,35 @@ func fbm(_ x: Double, octaves: Int = 4, seed: Int = 0) -> Double {
     return sum / norm
 }
 
+/// 2D value noise. The 1D helpers above suit linear grain; veining needs a field that
+/// varies in both directions so it can be domain-warped.
+func hashToUnit2(_ x: Int, _ y: Int) -> Double {
+    hashToUnit((x &* 73856093) ^ (y &* 19349663))
+}
+
+func valueNoise2(_ x: Double, _ y: Double, seed: Int = 0) -> Double {
+    let xi = Int(floor(x)), yi = Int(floor(y))
+    let fx = x - floor(x), fy = y - floor(y)
+    let ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy)
+    let s = seed &* 6151
+    let a = hashToUnit2(xi, yi &+ s)
+    let b = hashToUnit2(xi &+ 1, yi &+ s)
+    let c = hashToUnit2(xi, yi &+ 1 &+ s)
+    let d = hashToUnit2(xi &+ 1, yi &+ 1 &+ s)
+    return lerp(lerp(a, b, ux), lerp(c, d, ux), uy)
+}
+
+func fbm2(_ x: Double, _ y: Double, octaves: Int = 4, seed: Int = 0) -> Double {
+    var sum = 0.0, amp = 0.5, freq = 1.0, norm = 0.0
+    for o in 0..<octaves {
+        sum += amp * valueNoise2(x * freq, y * freq, seed: seed &+ o &* 17)
+        norm += amp
+        amp *= 0.5
+        freq *= 2.03
+    }
+    return sum / norm
+}
+
 // MARK: - CGContext conveniences
 
 extension CGContext {

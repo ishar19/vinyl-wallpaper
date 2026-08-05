@@ -119,6 +119,9 @@ struct VinylRenderer {
         drawControls(ctx, scene, options: options)
 
         guard let flat = ctx.makeImage() else { return nil }
+        if options.theme.compositesFlat {
+            return renderTerminal(scene: flat, pixelSize: options.pixelSize) ?? flat
+        }
         guard options.theme.isMonochrome else { return flat }
         guard let toned = noirTone(flat),
               let lit = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -154,6 +157,17 @@ struct VinylRenderer {
         let h = Int(options.pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
         let scene = layout(for: CGSize(width: w, height: h))
+
+        // Checked before the desk pass, not after: this branch calls `render`, which draws
+        // its own desk, so doing it later meant paying for the expensive per-pixel surface
+        // twice per scene.
+        if options.theme.compositesFlat {
+            guard let composite = render(artwork: artwork, options: options),
+                  let blank = transparentContext(width: 1, height: 1)?.makeImage()
+            else { return nil }
+            return SceneLayers(backdrop: composite, record: blank, recordFrame: .zero,
+                               arm: blank, armFrame: .zero, overlay: nil)
+        }
 
         // --- backdrop: everything that never moves ---
         let bytesPerRow = w * 4
@@ -228,8 +242,8 @@ struct VinylRenderer {
     /// Renders the current lyric line (and a dimmer preview of the next) into the empty
     /// band above the turntable. That strip is chosen deliberately: the bottom of the
     /// screen belongs to the Dock, and the middle is the scene itself.
-    func renderLyrics(current: String, next: String?,
-                      pixelSize: CGSize) -> (image: CGImage, frame: CGRect)? {
+    func renderLyrics(current: String, next: String?, pixelSize: CGSize,
+                      theme: Theme = .walnut) -> (image: CGImage, frame: CGRect)? {
         let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
         let scene = layout(for: pixelSize)
@@ -257,23 +271,31 @@ struct VinylRenderer {
         let nextY = padding + nextSize / 2
         let currentY = next == nil ? nextY : nextY + bodySize * 1.24
 
+        // White type with a dark halo works on every dark theme, but would disappear on
+        // marble — so the light theme inverts to dark ink with a light halo.
+        let darkInk = theme.prefersDarkText
+        let mainColor = darkInk ? rgb(30, 26, 22, 0.94) : rgb(255, 253, 247, 0.98)
+        let nextColor = darkInk ? rgb(48, 42, 36, 0.58) : rgb(255, 252, 245, 0.52)
+        let halo = darkInk ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.80)
+                           : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.70)
+        let haloNext = darkInk ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.70)
+                               : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.60)
+
         ctx.withState {
-            ctx.setShadow(offset: CGSize(width: 0, height: -bodySize * 0.05),
-                          blur: bodySize * 0.50,
-                          color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.70))
+            ctx.setShadow(offset: CGSize(width: 0, height: darkInk ? 0 : -bodySize * 0.05),
+                          blur: bodySize * 0.50, color: halo)
             ctx.drawText(current, centeredAt: CGPoint(x: centerX, y: currentY),
                          size: bodySize, weight: .semibold,
-                         color: rgb(255, 253, 247, 0.98), kern: bodySize * 0.005,
+                         color: mainColor, kern: bodySize * 0.005,
                          maxWidth: frame.width * 0.78)
         }
         if let next {
             ctx.withState {
-                ctx.setShadow(offset: CGSize(width: 0, height: -nextSize * 0.05),
-                              blur: nextSize * 0.50,
-                              color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.60))
+                ctx.setShadow(offset: CGSize(width: 0, height: darkInk ? 0 : -nextSize * 0.05),
+                              blur: nextSize * 0.50, color: haloNext)
                 ctx.drawText(next, centeredAt: CGPoint(x: centerX, y: nextY),
                              size: nextSize, weight: .medium,
-                             color: rgb(255, 252, 245, 0.52), maxWidth: frame.width * 0.72)
+                             color: nextColor, maxWidth: frame.width * 0.72)
             }
         }
 
@@ -383,10 +405,12 @@ struct VinylRenderer {
                           width w: Int, height h: Int, bytesPerRow: Int,
                           scene: Scene, options: RenderOptions, artwork: CGImage?) {
         switch options.theme {
-        case .walnut:
+        case .walnut, .terminal:
             drawWoodDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         case .noir:
             drawNoirDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
+        case .marble:
+            drawMarbleDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow)
         case .midnight:
             drawMidnightDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow,
                              scene: scene, accent: options.accent)
@@ -610,6 +634,67 @@ struct VinylRenderer {
                 o[0] = UInt8(min(max(r, 0), 255))
                 o[1] = UInt8(min(max(g, 0), 255))
                 o[2] = UInt8(min(max(b, 0), 255))
+                o[3] = 255
+            }
+        }
+    }
+
+    /// A marble slab. The veins come from domain-warped 2D noise: warping the sample
+    /// point by another noise field is what turns concentric blobs into the wandering,
+    /// branching lines stone actually has. Thresholding near a contour keeps them thin.
+    private func drawMarbleDesk(into px: UnsafeMutablePointer<UInt8>,
+                                width w: Int, height h: Int, bytesPerRow: Int) {
+        let fw = Double(w), fh = Double(h)
+        let base = (r: 240.0, g: 238.0, b: 234.0)
+        let cool = (r: 150.0, g: 152.0, b: 156.0)      // grey vein
+        let warm = (r: 190.0, g: 168.0, b: 132.0)      // ochre seam
+
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh
+            let row = px + y * bytesPerRow
+            for x in 0..<w {
+                let u = Double(x) / fw
+                // Scale by aspect so the veining doesn't stretch on wide displays.
+                let sx = u * 3.2 * (fw / fh), sy = v * 3.2
+
+                // Domain warp.
+                let wx = sx + fbm2(sx * 0.6, sy * 0.6, octaves: 3, seed: 5) * 2.6
+                let wy = sy + fbm2(sx * 0.6 + 11, sy * 0.6 + 7, octaves: 3, seed: 9) * 2.6
+
+                // Primary vein network: a thin band either side of a contour.
+                let q = fbm2(wx * 1.15, wy * 1.15, octaves: 5, seed: 13)
+                let major = 1 - smoothstep(0.0, 0.052, abs(q - 0.5))
+                // Finer secondary threads, offset so they cross the majors.
+                let q2 = fbm2(wx * 3.1 + 4, wy * 3.1 - 2, octaves: 4, seed: 27)
+                let minor = (1 - smoothstep(0.0, 0.030, abs(q2 - 0.46))) * 0.55
+                // Broad tonal drift, so the slab isn't uniformly white between veins.
+                let drift = (fbm2(sx * 0.45, sy * 0.45, octaves: 3, seed: 41) - 0.5) * 10
+
+                var r = base.r + drift, g = base.g + drift, b = base.b + drift
+                let veinAmount = clamp01(major * 0.72 + minor * 0.42)
+                r = lerp(r, cool.r, veinAmount)
+                g = lerp(g, cool.g, veinAmount)
+                b = lerp(b, cool.b, veinAmount)
+                // A few seams run warm, which is what keeps it from reading as concrete.
+                let ochre = clamp01(minor * smoothstep(0.55, 0.85,
+                                    fbm2(sx * 0.7 + 20, sy * 0.7, octaves: 2, seed: 55)))
+                r = lerp(r, warm.r, ochre * 0.55)
+                g = lerp(g, warm.g, ochre * 0.55)
+                b = lerp(b, warm.b, ochre * 0.55)
+
+                // Polished stone: a soft sheen from the upper left, gentle falloff.
+                var light = 1.0
+                light += 0.045 * (1 - clamp01(u * 0.6 + (1 - v) * 0.4))
+                light -= 0.05 * clamp01(u * 0.55 + v * 0.45 - 0.5)
+                let vx = (u - 0.5) * 2, vy = (v - 0.5) * 2
+                light -= 0.10 * smoothstep(0.55, 1.40, sqrt(vx * vx * 0.9 + vy * vy))
+                r *= light; g *= light; b *= light
+
+                let grain = (hashToUnit(y &* 4093 &+ x) - 0.5) * 2.6
+                let o = row + x * 4
+                o[0] = UInt8(min(max(r + grain, 0), 255))
+                o[1] = UInt8(min(max(g + grain, 0), 255))
+                o[2] = UInt8(min(max(b + grain, 0), 255))
                 o[3] = 255
             }
         }
@@ -866,7 +951,9 @@ struct VinylRenderer {
             ctx.dropShadow(dx: p.height * 0.012, dy: -p.height * 0.030,
                            blur: p.height * 0.070, alpha: dark ? 0.78 : 0.52)
             ctx.fillRoundedRect(base, radius: radius * 1.2,
-                                color: dark ? rgb(8, 8, 10) : rgb(88, 48, 21))
+                                color: dark ? rgb(8, 8, 10)
+                                            : (options.theme == .marble ? rgb(96, 76, 44)
+                                                                        : rgb(88, 48, 21)))
         }
         ctx.withState {
             ctx.clipToRoundedRect(base, radius: radius * 1.2)

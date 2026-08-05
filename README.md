@@ -13,7 +13,9 @@ Three backgrounds: a sunlit **Walnut** desk; **Midnight**, a dark room tinted by
 colour of whatever's playing, the way Spotify's now-playing view takes its gradient from
 the artwork; **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs; **Blueprint**, the
 deck as a technical drawing; **Ambient**, where the cover itself, blurred out, becomes the
-whole room; and **Noir**, a silver-gelatin photograph of the scene under venetian blinds.
+whole room; **Noir**, a silver-gelatin photograph of the scene under venetian blinds;
+**Terminal**, the scene resolved into monospace glyphs on a phosphor tube; and **Marble**,
+polished stone and brass — the one light theme.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -52,7 +54,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), or *Noir* (monochrome, under blinds). |
+| **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), *Noir* (monochrome, under blinds), *Terminal* (ASCII on a phosphor tube), or *Marble* (polished stone and brass, light). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -93,6 +95,25 @@ catenary droop is the whole difference between a web and a dartboard — with sp
 and lengths jittered from a fixed hash, and deliberately unequal corners, because four
 matching webs read as wallpaper repeat instead of something spun in the room. It uses no
 Marvel artwork: webs, halftone and a comic palette are the whole recipe.
+
+**Terminal** (`Terminal.swift`) resolves the whole scene into monospace glyphs. The
+per-cell average comes free: drawing the scene into a 150×52 bitmap *is* the box filter.
+Midtones are pushed down the ramp deliberately — without that the desk fills every cell and
+the frame reads as a wall of text rather than a screen with something on it.
+
+It's the one theme that can't use the spinning record layer: glyphs rotated as a bitmap
+smear into unreadable marks, which destroys the only thing the theme is about. So it
+composites flat with the tonearm baked in (`Theme.compositesFlat`), and the poll loop
+rebuilds the whole scene when the needle moves. That makes each needle step expensive, so
+flat themes get 5 steps per side instead of 24 — at 150 columns the difference isn't
+visible anyway.
+
+**Marble** (`drawMarbleDesk`) is the only light theme, and the only one that needed the
+lyric type inverted: white-on-white would vanish, so `Theme.prefersDarkText` switches it to
+dark ink with a light halo. The veining is domain-warped 2D noise — warping the sample
+point by a second noise field is what turns concentric blobs into the wandering, branching
+lines stone actually has — thresholded near a contour to keep the veins thin, with a few
+seams running warm so it doesn't read as concrete.
 
 **Noir** (`Noir.swift`) is a monochrome *photograph* of the scene rather than a restyling
 of it: the ordinary scene is drawn, then every layer is toned to silver — an S-curve for

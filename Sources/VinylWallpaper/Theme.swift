@@ -8,6 +8,8 @@ enum Theme: String, CaseIterable {
     case blueprint
     case ambient
     case noir
+    case terminal
+    case marble
 
     var displayName: String {
         switch self {
@@ -17,10 +19,20 @@ enum Theme: String, CaseIterable {
         case .blueprint: return "Blueprint"
         case .ambient: return "Ambient"
         case .noir: return "Noir"
+        case .terminal: return "Terminal"
+        case .marble: return "Marble"
         }
     }
 
-    var isDark: Bool { self != .walnut && self != .noir }
+    /// Spelled out rather than defined by negation: as themes were added, `!= .walnut`
+    /// silently opted each new one into dark styling. Terminal inherited a dark plinth
+    /// that way and came out as sparse glyphs where the deck should be brightest.
+    var isDark: Bool {
+        switch self {
+        case .walnut, .noir, .terminal, .marble: return false
+        case .midnight, .webs, .blueprint, .ambient: return true
+        }
+    }
 
     /// Midnight borrows the cover's colour; Webs commits to its own comic palette,
     /// because the point of it is the palette.
@@ -30,6 +42,7 @@ enum Theme: String, CaseIterable {
     var fixedAccent: Accent? {
         switch self {
         case .webs: return Accent(r: 226, g: 40, b: 48)
+        case .marble: return Accent(r: 198, g: 150, b: 76)   // brass
         case .blueprint: return Accent(r: 150, g: 200, b: 250)
         default: return nil
         }
@@ -42,6 +55,13 @@ enum Theme: String, CaseIterable {
     /// Noir renders the ordinary scene, then tones every layer to silver and lays a
     /// lighting pass over the top.
     var isMonochrome: Bool { self == .noir }
+
+    /// Terminal resolves the scene into glyphs, which cannot survive being rotated as a
+    /// bitmap — so it composites flat, with the tonearm baked in and no spinning layer.
+    var compositesFlat: Bool { self == .terminal }
+
+    /// The only light theme, so it's the only one where white lyric type would vanish.
+    var prefersDarkText: Bool { self == .marble }
 }
 
 /// A tiny thumbnail of the cover, sampled bilinearly to produce the Ambient wash.
