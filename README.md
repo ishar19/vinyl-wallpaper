@@ -214,8 +214,11 @@ backgrounds still apply to it, which is the whole reason `finish` exists: every 
 treatment (screen, glassify, tone) is applied in one place to whatever moving parts the
 medium supplied, so adding a medium can't silently bypass a theme.
 
-*Blueprint is the exception:* its line work is drawn specifically for the turntable, so
-selecting Cassette with Blueprint still shows the deck. Its reels are the reason it exists: the supply spool empties
+Blueprint draws its own cassette plate: shell outline, hub teeth, capstan holes and the real
+shell dimensions (a Compact Cassette is 100.4 × 63.8 mm), with the current wind diameters
+called out on leaders — on a drawing, the tape diameters *are* the progress readout. Its
+title block switches to "PLATE 2 — CASSETTE, PLAN" and 4.76 cm/s, the real tape speed.
+Terminal bakes the cassette into its glyph composite, as it does the turntable. Its reels are the reason it exists: the supply spool empties
 into the take-up spool, so the tape itself shows progress more directly than the tonearm can.
 Two details make it convincing. Total tape length is fixed, so the wound *area* is conserved
 between the spools and the radii move as square roots — the supply reel shrinks slowly at

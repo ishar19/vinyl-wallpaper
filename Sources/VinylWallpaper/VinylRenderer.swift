@@ -104,9 +104,25 @@ struct VinylRenderer {
 
         if options.theme.drawsAsLineWork {
             drawBlueprintBackdrop(ctx, scene, artwork: artwork, options: options)
-            drawBlueprintDisc(ctx, center: scene.platterCenter, radius: scene.discRadius,
-                              artwork: artwork, unit: options.pixelSize.height)
-            drawBlueprintArm(ctx, scene, options: options)
+            if options.medium == .cassette {
+                drawBlueprintCassette(ctx, scene, artwork: artwork, options: options)
+                let layout = cassetteLayout(scene)
+                let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
+                for (centre, radius) in [(layout.leftHub, radii.supply),
+                                         (layout.rightHub, radii.takeUp)] {
+                    if let reel = renderBlueprintReel(scene, tapeRadius: radius,
+                                                      unit: options.pixelSize.height) {
+                        let side = reel.frame.width
+                        ctx.draw(reel.image, in: CGRect(x: centre.x - side / 2,
+                                                        y: centre.y - side / 2,
+                                                        width: side, height: side))
+                    }
+                }
+            } else {
+                drawBlueprintDisc(ctx, center: scene.platterCenter, radius: scene.discRadius,
+                                  artwork: artwork, unit: options.pixelSize.height)
+                drawBlueprintArm(ctx, scene, options: options)
+            }
             return ctx.makeImage()
         }
 
@@ -204,14 +220,21 @@ struct VinylRenderer {
     /// the object on the plinth differs.
     private func cassetteLayers(_ scene: Scene, backdropCtx: CGContext, artwork: CGImage,
                                 options: RenderOptions) -> [Reel] {
-        drawCassetteWindow(backdropCtx, scene, below: true)
+        let lineWork = options.theme.drawsAsLineWork
+        if !lineWork {
+            // The dark cavity the spools sit in. Blueprint outlines the window instead.
+            drawCassetteWindow(backdropCtx, scene, below: true)
+        }
         let layout = cassetteLayout(scene)
         let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
 
         var reels: [Reel] = []
         for (center, radius) in [(layout.leftHub, radii.supply), (layout.rightHub, radii.takeUp)] {
-            guard let reel = renderReel(scene, tapeRadius: radius) else { continue }
-            reels.append(Reel(image: reel.image, center: center, side: reel.frame.width,
+            let drawn = lineWork
+                ? renderBlueprintReel(scene, tapeRadius: radius, unit: options.pixelSize.height)
+                : renderReel(scene, tapeRadius: radius)
+            guard let drawn else { continue }
+            reels.append(Reel(image: drawn.image, center: center, side: drawn.frame.width,
                               secondsPerTurn: reelSecondsPerTurn(layout, radius: radius)))
         }
         return reels
@@ -250,6 +273,9 @@ struct VinylRenderer {
         backdropCtx.interpolationQuality = .high
         if options.theme.drawsAsLineWork {
             drawBlueprintBackdrop(backdropCtx, scene, artwork: artwork, options: options)
+            if options.medium == .cassette {
+                drawBlueprintCassette(backdropCtx, scene, artwork: artwork, options: options)
+            }
         } else {
             if options.theme == .webs {
                 drawWebs(backdropCtx, size: CGSize(width: w, height: h))
@@ -269,13 +295,17 @@ struct VinylRenderer {
         // Noir all lost their treatment on cassette.
         var reels: [Reel] = []
         var mediumOverlay: CGImage?
-        let onCassette = options.medium == .cassette && !options.theme.drawsAsLineWork
+        let onCassette = options.medium == .cassette
         if onCassette {
             reels = cassetteLayers(scene, backdropCtx: backdropCtx, artwork: artwork,
                                    options: options)
-            guard let glassCtx = transparentContext(width: w, height: h) else { return nil }
-            drawCassetteWindow(glassCtx, scene, below: false)
-            mediumOverlay = glassCtx.makeImage()
+            // A drawing has no window glass to catch the light, so Blueprint skips the
+            // overlay the photoreal shell needs.
+            if !options.theme.drawsAsLineWork {
+                guard let glassCtx = transparentContext(width: w, height: h) else { return nil }
+                drawCassetteWindow(glassCtx, scene, below: false)
+                mediumOverlay = glassCtx.makeImage()
+            }
         }
         guard let backdrop = backdropCtx.makeImage() else { return nil }
 

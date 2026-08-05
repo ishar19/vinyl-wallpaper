@@ -222,8 +222,9 @@ extension VinylRenderer {
                      size: titleSize, weight: .bold, color: inkStrong,
                      kern: titleSize * 0.14, maxWidth: w * 0.5,
                      monospaced: true, align: .left)
-        ctx.drawText("PLATE 1 — TURNTABLE, PLAN", centeredAt: CGPoint(x: box.maxX - pad,
-                                                                      y: box.maxY - h * 0.24),
+        let plate = options.medium == .cassette ? "PLATE 2 — CASSETTE, PLAN"
+                                                : "PLATE 1 — TURNTABLE, PLAN"
+        ctx.drawText(plate, centeredAt: CGPoint(x: box.maxX - pad, y: box.maxY - h * 0.24),
                      size: unit * 0.0135, weight: .medium, color: inkNormal,
                      maxWidth: w * 0.44, monospaced: true, align: .right)
 
@@ -237,8 +238,8 @@ extension VinylRenderer {
                      centeredAt: CGPoint(x: box.minX + pad, y: box.minY + h * 0.14),
                      size: unit * 0.0125, weight: .regular, color: inkFaint,
                      maxWidth: w * 0.58, monospaced: true, align: .left)
-        ctx.drawText("33⅓ RPM", centeredAt: CGPoint(x: box.minX + w * 0.62 + pad,
-                                                    y: box.minY + h * 0.34),
+        ctx.drawText(options.medium == .cassette ? "4.76 CM/S" : "33⅓ RPM",
+                     centeredAt: CGPoint(x: box.minX + w * 0.62 + pad, y: box.minY + h * 0.34),
                      size: unit * 0.0145, weight: .semibold, color: inkStrong,
                      monospaced: true, align: .left)
         ctx.drawText("SCALE 1:1", centeredAt: CGPoint(x: box.minX + w * 0.62 + pad,
@@ -493,5 +494,159 @@ extension VinylRenderer {
                       size: head, color: inkNormal)
         ctx.drawText(text, centeredAt: CGPoint(x: x + unit * 0.020, y: (a.y + b.y) / 2),
                      size: unit * 0.0145, weight: .medium, color: inkStrong, monospaced: true)
+    }
+}
+
+// MARK: - Cassette, as a drawing
+
+extension VinylRenderer {
+
+    /// The cassette in line work. Dimensions are the real ones — a Compact Cassette shell is
+    /// 100.4 × 63.8 mm — which gives the plate something true to annotate.
+    func drawBlueprintCassette(_ ctx: CGContext, _ scene: Scene, artwork: CGImage,
+                               options: RenderOptions) {
+        let unit = options.pixelSize.height
+        let hair = max(1, unit * 0.0011)
+        let layout = cassetteLayout(scene)
+        let shell = layout.shell
+
+        // Shell outline.
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.4)
+            ctx.addPath(CGPath(roundedRect: shell, cornerWidth: shell.height * 0.055,
+                               cornerHeight: shell.height * 0.055, transform: nil))
+            ctx.strokePath()
+        }
+
+        // Label: the one element left in colour, knocked into the paper.
+        let label = layout.label
+        ctx.withState {
+            ctx.addRect(label)
+            ctx.clip()
+            ctx.drawFilling(artwork, in: label)
+            ctx.setFillColor(rgb(16, 52, 96, 0.24))
+            ctx.fill(label)
+        }
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.0)
+            ctx.stroke(label)
+        }
+
+        // Tape window.
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.0)
+            ctx.addPath(CGPath(roundedRect: layout.window,
+                               cornerWidth: layout.window.height * 0.16,
+                               cornerHeight: layout.window.height * 0.16, transform: nil))
+            ctx.strokePath()
+        }
+
+        // Capstan and pinch-roller holes along the bottom edge, and the hub axes.
+        for x in [0.34, 0.5, 0.66] as [CGFloat] {
+            let hole = CGPoint(x: shell.minX + shell.width * x,
+                               y: shell.minY + shell.height * 0.055)
+            ctx.strokeCircle(center: hole, radius: shell.height * 0.022,
+                             width: hair * 1.6, color: inkNormal)
+        }
+        for hub in [layout.leftHub, layout.rightHub] {
+            ctx.centreMark(at: hub, size: layout.maxTapeRadius * 1.35,
+                           width: hair * 1.5, color: inkNormal)
+            ctx.strokeCircle(center: hub, radius: layout.hubRadius,
+                             width: hair * 2.0, color: inkStrong)
+        }
+
+        // Real shell dimensions.
+        hDimension(ctx, from: CGPoint(x: shell.minX, y: shell.minY),
+                   to: CGPoint(x: shell.maxX, y: shell.minY),
+                   offset: -unit * 0.052, text: "100.4", unit: unit, hair: hair)
+        vDimension(ctx, from: CGPoint(x: shell.maxX, y: shell.minY),
+                   to: CGPoint(x: shell.maxX, y: shell.maxY),
+                   offset: unit * 0.048, text: "63.8", unit: unit, hair: hair)
+
+        // The wind diameters *are* the progress readout, so the plate states them.
+        let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
+        let scale = 100.4 / Double(shell.width)
+        for (hub, radius, name, bearing) in [(layout.leftHub, radii.supply, "SUPPLY", CGFloat(214)),
+                                             (layout.rightHub, radii.takeUp, "TAKE-UP", CGFloat(-34))] {
+            let goesLeft = cos(bearing * .pi / 180) < 0
+            let tip = hub + CGPoint.polar(radius, bearing)
+            let end = tip + CGPoint.polar(unit * 0.048, bearing)
+            let flat = end + CGPoint(x: goesLeft ? -unit * 0.026 : unit * 0.026, y: 0)
+            ctx.withState {
+                ctx.setStrokeColor(inkNormal)
+                ctx.setLineWidth(hair * 1.6)
+                ctx.move(to: tip)
+                ctx.addLine(to: end)
+                ctx.addLine(to: flat)
+                ctx.strokePath()
+            }
+            ctx.drawText(String(format: "%@ ⌀%.1f", name, Double(radius) * 2 * scale),
+                         centeredAt: flat + CGPoint(x: goesLeft ? -unit * 0.006 : unit * 0.006,
+                                                    y: 0),
+                         size: unit * 0.0122, weight: .medium, color: inkStrong,
+                         monospaced: true, align: goesLeft ? .right : .left)
+        }
+
+        label3(ctx, "CASSETTE — TYPE I", at: CGPoint(x: shell.minX, y: shell.maxY + unit * 0.026),
+               unit: unit)
+    }
+
+    private func label3(_ ctx: CGContext, _ text: String, at p: CGPoint, unit: CGFloat) {
+        ctx.drawText(text, centeredAt: p, size: unit * 0.0145, weight: .semibold,
+                     color: inkNormal, kern: unit * 0.0004, monospaced: true, align: .left)
+    }
+
+    /// A spool in line work. Concentric rings would turn invisibly, so the hub keeps its six
+    /// teeth and one radius is drawn bold as a datum.
+    func renderBlueprintReel(_ scene: Scene, tapeRadius: CGFloat,
+                             unit: CGFloat) -> (image: CGImage, frame: CGRect)? {
+        let layout = cassetteLayout(scene)
+        let side = Int((layout.maxTapeRadius * 2).rounded(.up)) + 2
+        guard let ctx = transparentContext(width: side, height: side) else { return nil }
+        let c = CGPoint(x: Double(side) / 2, y: Double(side) / 2)
+        let hair = max(1, unit * 0.0011)
+        let hub = layout.hubRadius
+
+        // Wound tape as a hatched annulus.
+        ctx.withState {
+            ctx.clipToCircle(center: c, radius: tapeRadius)
+            ctx.setFillColor(rgb(16, 52, 96, 0.35))
+            ctx.fill(CGRect(x: c.x - tapeRadius, y: c.y - tapeRadius,
+                            width: tapeRadius * 2, height: tapeRadius * 2))
+            var r = hub * 1.12
+            while r < tapeRadius {
+                ctx.strokeCircle(center: c, radius: r, width: hair * 1.1, color: inkFaint)
+                r += max(2.0, layout.maxTapeRadius * 0.075)
+            }
+        }
+        ctx.strokeCircle(center: c, radius: tapeRadius, width: hair * 2.4, color: inkStrong)
+
+        // Hub with teeth.
+        ctx.strokeCircle(center: c, radius: hub, width: hair * 2.0, color: inkStrong)
+        for i in 0..<6 {
+            ctx.withState {
+                ctx.translateBy(x: c.x, y: c.y)
+                ctx.rotate(by: CGFloat(i) * 60 * .pi / 180)
+                ctx.setStrokeColor(inkNormal)
+                ctx.setLineWidth(hair * 1.6)
+                ctx.stroke(CGRect(x: hub * 0.34, y: -hub * 0.13,
+                                  width: hub * 0.58, height: hub * 0.26))
+            }
+        }
+        // Datum radius — without it the rings are rotationally symmetric and the spin is lost.
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.6)
+            ctx.move(to: c + CGPoint.polar(hub, 90))
+            ctx.addLine(to: c + CGPoint.polar(tapeRadius, 90))
+            ctx.strokePath()
+        }
+        ctx.centreMark(at: c, size: hub * 0.9, width: hair * 1.4, color: inkStrong)
+
+        guard let image = ctx.makeImage() else { return nil }
+        return (image, CGRect(x: 0, y: 0, width: Double(side), height: Double(side)))
     }
 }
