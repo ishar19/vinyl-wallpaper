@@ -4,15 +4,29 @@ import CoreGraphics
 enum Theme: String, CaseIterable {
     case walnut
     case midnight
+    case webs
 
     var displayName: String {
         switch self {
-        case .walnut: return "Walnut desk"
+        case .walnut: return "Walnut"
         case .midnight: return "Midnight"
+        case .webs: return "Webs"
         }
     }
 
-    var isDark: Bool { self == .midnight }
+    var isDark: Bool { self != .walnut }
+
+    /// Midnight borrows the cover's colour; Webs commits to its own comic palette,
+    /// because the point of it is the palette.
+    var derivesAccentFromArtwork: Bool { self == .midnight }
+
+    /// Fixed accent for themes that don't sample the artwork.
+    var fixedAccent: Accent? {
+        switch self {
+        case .webs: return Accent(r: 226, g: 40, b: 48)
+        default: return nil
+        }
+    }
 }
 
 /// An accent colour pulled from the album art, used to tint the dark theme the way

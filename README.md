@@ -9,9 +9,9 @@ arm returns to its rest.
 **Time-synced lyrics** appear above the deck, the current line crossfading to the next
 in step with the music.
 
-Two backgrounds: a sunlit **Walnut desk**, or **Midnight** — a dark room tinted by the
+Three backgrounds: a sunlit **Walnut** desk; **Midnight**, a dark room tinted by the
 colour of whatever's playing, the way Spotify's now-playing view takes its gradient from
-the artwork.
+the artwork; and **Webs**, a comic-book night of Ben-Day halftone and corner cobwebs.
 
 Everything except the album cover is drawn procedurally — the wood grain, the light
 falling through the blinds, the grooves, the chrome on the arm. No image assets.
@@ -50,7 +50,7 @@ Available in both the menu bar and the panel:
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
 | **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
-| **Background** | *Walnut desk* (sunlit wood) or *Midnight* (dark, tinted by the album's colour). |
+| **Background** | *Walnut* (sunlit wood), *Midnight* (dark, tinted by the album's colour), or *Webs* (comic-book night). |
 | **Redraw now** | Force a re-render. |
 | **Open at Login** | Register as a login item so it's there after a reboot. |
 | **Restore previous wallpaper** | Steps aside and puts your old wallpaper back. Reverses via *Put the record back on*. |
@@ -82,6 +82,15 @@ all-black cover has no dominant hue at all and degrades to a cool grey-blue.
 
 The dark desk stays a *surface* rather than a flat gradient: a faint brushed grain and a
 vignette are what stop a near-black desktop reading as "monitor off".
+
+**Webs** commits to its own red-and-blue palette rather than sampling the cover, because
+the palette *is* the point of it. The surface is a navy field with Ben-Day halftone dots
+that grow denser in the lit areas, as they would in print. The cobwebs are real web
+geometry — radial spokes with each cross-strand sagging back toward its anchor, since that
+catenary droop is the whole difference between a web and a dartboard — with spoke angles
+and lengths jittered from a fixed hash, and deliberately unequal corners, because four
+matching webs read as wallpaper repeat instead of something spun in the room. It uses no
+Marvel artwork: webs, halftone and a comic palette are the whole recipe.
 
 **Lyrics** (`Lyrics.swift`) — fetched from [LRCLIB](https://lrclib.net), a free, key-less
 lyrics database that serves timestamped LRC. Exact lookup first; failing that, a search

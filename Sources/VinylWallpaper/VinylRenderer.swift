@@ -98,6 +98,7 @@ struct VinylRenderer {
         ctx.setAllowsAntialiasing(true)
         ctx.interpolationQuality = .high
 
+        if options.theme == .webs { drawWebs(ctx, size: options.pixelSize) }
         drawSleeve(ctx, scene, artwork: artwork, options: options)
         drawPlinth(ctx, scene, options: options)
         drawRecordShadow(ctx, scene)
@@ -140,6 +141,9 @@ struct VinylRenderer {
                         CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
         backdropCtx.setAllowsAntialiasing(true)
         backdropCtx.interpolationQuality = .high
+        if options.theme == .webs {
+            drawWebs(backdropCtx, size: CGSize(width: w, height: h))
+        }
         drawSleeve(backdropCtx, scene, artwork: artwork, options: options)
         drawPlinth(backdropCtx, scene, options: options)
         drawRecordShadow(backdropCtx, scene)
@@ -323,6 +327,77 @@ struct VinylRenderer {
         case .midnight:
             drawMidnightDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow,
                              scene: scene, accent: options.accent)
+        case .webs:
+            drawWebDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow, scene: scene)
+        }
+    }
+
+    /// Comic-book night: a deep navy field with Ben-Day halftone dots and a red spotlight
+    /// on the deck. The webs themselves are vector work, added in `drawWebs` once the
+    /// bitmap pass is wrapped in a context.
+    private func drawWebDesk(into px: UnsafeMutablePointer<UInt8>,
+                             width w: Int, height h: Int, bytesPerRow: Int, scene: Scene) {
+        let fw = Double(w), fh = Double(h)
+        let aspect = fw / fh
+
+        // Halftone cell scales with the display so the dots stay the same visual size.
+        let cell = max(6.0, fh * 0.0085)
+        let dotRadius = cell * 0.30
+
+        let deep = (r: 8.0, g: 11.0, b: 26.0)        // ink-dark navy
+        let lift = (r: 30.0, g: 46.0, b: 104.0)      // comic blue in the lit areas
+        let red = (r: 226.0, g: 40.0, b: 48.0)
+
+        let glowX = scene.platterCenter.x / fw
+        let glowY = scene.platterCenter.y / fh
+
+        for y in 0..<h {
+            let v = 1 - Double(y) / fh              // bottom-origin, matching `scene`
+            let row = px + y * bytesPerRow
+
+            for x in 0..<w {
+                let u = Double(x) / fw
+
+                // --- blue wash strongest toward the top, like a night sky ---
+                let sky = pow(smoothstep(-0.15, 1.0, v), 1.5)
+                var r = lerp(deep.r, lift.r, sky * 0.85)
+                var g = lerp(deep.g, lift.g, sky * 0.85)
+                var b = lerp(deep.b, lift.b, sky * 0.85)
+
+                // --- red spotlight on the deck ---
+                let dx = (u - glowX) * aspect
+                let dy = v - glowY
+                // Wide on purpose: a tight glow centred on the platter is completely
+                // hidden by the plinth sitting on top of it, so it has to spill past
+                // the deck's edges to read at all.
+                let dist = sqrt(dx * dx + dy * dy) / 1.25
+                let spot = pow(1 - clamp01(dist), 2.0)
+                r += red.r * spot * 0.52
+                g += red.g * spot * 0.30
+                b += red.b * spot * 0.26
+
+                // --- Ben-Day dots: denser where the field is brighter, as in print ---
+                let cx = Double(x).truncatingRemainder(dividingBy: cell) - cell / 2
+                let cy = Double(y).truncatingRemainder(dividingBy: cell) - cell / 2
+                let d = sqrt(cx * cx + cy * cy)
+                let ink = 1 - smoothstep(dotRadius - 0.9, dotRadius + 0.9, d)
+                let dotStrength = (0.035 + sky * 0.075 + spot * 0.10) * ink
+                r += 255 * dotStrength * 0.42
+                g += 255 * dotStrength * 0.50
+                b += 255 * dotStrength * 0.62
+
+                // --- vignette ---
+                let vx = (u - 0.5) * 2, vy = (v - 0.5) * 2
+                let rad = sqrt(vx * vx * 0.9 + vy * vy)
+                let fade = 1 - 0.58 * smoothstep(0.50, 1.42, rad)
+                r *= fade; g *= fade; b *= fade
+
+                let o = row + x * 4
+                o[0] = UInt8(min(max(r, 0), 255))
+                o[1] = UInt8(min(max(g, 0), 255))
+                o[2] = UInt8(min(max(b, 0), 255))
+                o[3] = 255
+            }
         }
     }
 
@@ -468,6 +543,87 @@ struct VinylRenderer {
                 o[1] = UInt8(min(max(g, 0), 255))
                 o[2] = UInt8(min(max(b, 0), 255))
                 o[3] = 255
+            }
+        }
+    }
+
+    /// Corner webs. Radial spokes from an anchor, with each cross-strand sagging back
+    /// toward the anchor — that catenary droop is what separates a web from a dartboard.
+    /// Spoke lengths are jittered from a fixed hash so no two corners look stamped.
+    private func drawWebs(_ ctx: CGContext, size: CGSize) {
+        let unit = min(size.width, size.height)
+        struct Corner {
+            var anchor: CGPoint
+            var startAngle: CGFloat
+            var radius: CGFloat
+            var seed: Int
+        }
+        // Deliberately uneven: equal webs in four corners read as wallpaper repeat
+        // rather than as something spun in the room.
+        let corners: [Corner] = [
+            Corner(anchor: CGPoint(x: 0, y: size.height), startAngle: -90, radius: unit * 0.66, seed: 3),
+            Corner(anchor: CGPoint(x: size.width, y: size.height), startAngle: 180, radius: unit * 0.38, seed: 11),
+            Corner(anchor: CGPoint(x: size.width, y: 0), startAngle: 90, radius: unit * 0.52, seed: 37),
+        ]
+
+        for corner in corners {
+            let spokes = 7
+            let rings = 6
+            // Jittered spoke directions and lengths.
+            var directions: [CGFloat] = []
+            var lengths: [CGFloat] = []
+            for i in 0...spokes {
+                let t = CGFloat(i) / CGFloat(spokes)
+                let jitter = (hashToUnit(corner.seed &* 31 &+ i) - 0.5) * 7
+                directions.append(corner.startAngle + t * 90 + jitter)
+                lengths.append(corner.radius * (0.80 + hashToUnit(corner.seed &* 71 &+ i) * 0.34))
+            }
+
+            let strand = max(1.2, unit * 0.0016)
+
+            // Radial spokes.
+            for i in 0...spokes {
+                ctx.withState {
+                    ctx.setLineCap(.round)
+                    ctx.setLineWidth(strand)
+                    // Fade along the spoke so strands dissolve instead of stopping dead.
+                    let tip = corner.anchor + CGPoint.polar(lengths[i], directions[i])
+                    ctx.addPath({
+                        let p = CGMutablePath()
+                        p.move(to: corner.anchor)
+                        p.addLine(to: tip)
+                        return p
+                    }())
+                    ctx.replacePathWithStrokedPath()
+                    ctx.clip()
+                    ctx.axialGradient(from: corner.anchor, to: tip,
+                                      colors: [rgb(198, 214, 245, 0.30),
+                                               rgb(198, 214, 245, 0.16),
+                                               rgb(198, 214, 245, 0.0)],
+                                      locations: [0, 0.6, 1])
+                }
+            }
+
+            // Cross-strands, sagging toward the anchor and fading out with distance.
+            for ring in 1...rings {
+                let f = pow(CGFloat(ring) / CGFloat(rings), 1.25)
+                let alpha = 0.34 * Double(1 - f * 0.72)
+                for i in 0..<spokes {
+                    let a = corner.anchor + CGPoint.polar(lengths[i] * f, directions[i])
+                    let b = corner.anchor + CGPoint.polar(lengths[i + 1] * f, directions[i + 1])
+                    let mid = (a + b) * 0.5
+                    // Pull the control point back toward the anchor for the droop.
+                    let sag = 0.16 + hashToUnit(corner.seed &+ ring &* 13 &+ i) * 0.10
+                    let control = mid + (corner.anchor - mid) * sag
+                    ctx.withState {
+                        ctx.setLineCap(.round)
+                        ctx.setLineWidth(strand * 0.85)
+                        ctx.setStrokeColor(rgb(198, 214, 245, alpha))
+                        ctx.move(to: a)
+                        ctx.addQuadCurve(to: b, control: control)
+                        ctx.strokePath()
+                    }
+                }
             }
         }
     }

@@ -350,7 +350,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             // One extraction per scene, not per display — it's the same cover.
-            let accent = theme.isDark ? Accent.from(cover) : .fallback
+            let accent = theme.fixedAccent
+                ?? (theme.derivesAccentFromArtwork ? Accent.from(cover) : .fallback)
 
             for target in list {
                 let options = RenderOptions(pixelSize: target.pixelSize,
