@@ -52,7 +52,7 @@ Available in both the menu bar and the panel:
 | Item | What it does |
 | --- | --- |
 | **Spin the record** | Live desktop layer with the platter turning. Off falls back to a still wallpaper. |
-| **Follow the needle** | Move the tonearm inward as the track plays (24 steps per side). |
+| **Follow the needle** | Sweep the tonearm inward continuously as the track plays, with a lift-and-drop cue on each new record. |
 | **Show lyrics** | Time-synced current line above the turntable, with the next line dimmed beneath. |
 | **Background** | *Walnut*, *Midnight* (tinted by the album's colour), *Webs* (comic-book night), *Blueprint* (technical drawing), *Ambient* (the blurred cover fills the screen), *Noir* (monochrome, under blinds), *Terminal* (ASCII on a phosphor tube), or *Marble* (polished stone and brass, light). |
 | **Redraw now** | Force a re-render. |
@@ -169,6 +169,25 @@ Polling Spotify every 2s is far too coarse to drive lyrics, so `PlaybackClock` a
 a reported position and runs the clock locally, re-anchoring each poll to absorb drift and
 seeks. A 4Hz timer then compares the current line index — arithmetic only, no extra
 AppleScript calls — and re-renders solely when the line actually changes.
+
+**The tonearm moves by rotation, not redrawing.** The arm layer's `anchorPoint` is pinned
+to the pivot, so animating `transform.rotation.z` sweeps the arm exactly the way a pivoted
+arm actually moves. This is correct rather than approximate: `stylusPoint` solves for a
+point that is simultaneously `radius` from the platter centre and `L` from the pivot, so
+the stylus is *always* `L` from the pivot and rotation about it is a rigid transform that
+maps one groove position onto another. The bitmap is therefore drawn once per scene, at a
+reference pose, and every position after that is free.
+
+Each poll aims the arm slightly *ahead* of the music and animates over that interval, so it
+glides continuously instead of stepping once every two seconds — the same anchor-and-
+interpolate trick the lyrics use. A track change plays a keyframed cue: out to the rest,
+a beat's pause, then in and down onto the first groove. A side sweeps about 26°, and the
+rest position is a further 9° out; small enough that the arm's baked drop shadow rotating
+with it doesn't read as wrong.
+
+Two themes opt out via `Theme.armRotates`. Blueprint's construction arcs include a circle
+centred on the *platter* whose radius changes with progress, so rotating the layer would
+drag that circle around with it; Terminal has no arm layer at all.
 
 **Putting it on screen** (`DesktopStage.swift`) — a borderless window pinned at
 `kCGDesktopWindowLevel`, below your icons and every app window, hosting four

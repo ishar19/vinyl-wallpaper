@@ -62,6 +62,17 @@ enum Theme: String, CaseIterable {
 
     /// The only light theme, so it's the only one where white lyric type would vanish.
     var prefersDarkText: Bool { self == .marble }
+
+    /// Whether the arm layer can be *rotated* to track the groove instead of redrawn.
+    /// Blueprint can't: its construction arcs include a circle centred on the platter
+    /// whose radius changes with progress, and rotating the layer would carry that circle
+    /// around with it. Terminal has no arm layer at all.
+    var armRotates: Bool {
+        switch self {
+        case .blueprint, .terminal: return false
+        default: return true
+        }
+    }
 }
 
 /// A tiny thumbnail of the cover, sampled bilinearly to produce the Ambient wash.

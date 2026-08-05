@@ -269,7 +269,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dlog("scene: \(np.title) — \(np.artist)")
             sceneKey = newSceneKey
             armKey = newArmKey
-            rebuildScene(np, targets: list, progress: needleProgress(bucket))
+            rebuildScene(np, targets: list, progress: needleProgress(bucket),
+                         cue: trackChanged)
+        } else if theme.armRotates {
+            // Rotation only — no bitmap work at all while a side plays.
+            sweepArm(np, targets: list)
         } else if newArmKey != armKey, !theme.compositesFlat {
             dlog("needle: bucket \(bucket) playing=\(np.isPlaying)")
             armKey = newArmKey
@@ -343,9 +347,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         followNeedle ? (Double(bucket) + 0.5) / Double(needleSteps) : 0.12
     }
 
+    /// Continuous position from the local clock, rather than the coarse bucket used for
+    /// bitmap redraws.
+    private func livePosition(_ np: NowPlaying) -> Double {
+        guard np.duration > 1 else { return 0 }
+        return min(max(clock.position / np.duration, 0), 1)
+    }
+
+    /// Aims the arm slightly *ahead* of the music and animates over that interval, so it
+    /// glides continuously between polls instead of stepping once every two seconds.
+    private func sweepArm(_ np: NowPlaying, targets list: [Target]) {
+        guard followNeedle else { return }
+        let lookahead = 2.6
+        let parked = !np.isPlaying
+        let now = livePosition(np)
+        let ahead = np.duration > 1
+            ? min(1, now + lookahead / np.duration)
+            : now
+
+        for target in list {
+            guard let stage = stages[target.id] else { continue }
+            if parked {
+                stage.sweepArm(to: renderer.armRotation(pixelSize: target.pixelSize,
+                                                        progress: now, parked: true),
+                               duration: 0.9, linear: false)
+            } else {
+                stage.sweepArm(to: renderer.armRotation(pixelSize: target.pixelSize,
+                                                        progress: ahead, parked: false),
+                               duration: lookahead)
+            }
+        }
+    }
+
     // MARK: Rendering
 
-    private func rebuildScene(_ np: NowPlaying, targets list: [Target], progress: Double) {
+    private func rebuildScene(_ np: NowPlaying, targets list: [Target], progress: Double,
+                              cue: Bool = false) {
         generation += 1
         let gen = generation
         let url = np.artworkURL
@@ -374,6 +411,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     guard gen == self.generation else { return }
                     self.stages[target.id]?.setScene(layers, scale: target.scale)
+                    if theme.armRotates, let stage = self.stages[target.id] {
+                        let live = self.followNeedle ? self.livePosition(np) : 0.12
+                        let start = self.renderer.armRotation(pixelSize: target.pixelSize,
+                                                              progress: live, parked: parked)
+                        stage.setArmPivot(self.renderer.armAnchor(pixelSize: target.pixelSize),
+                                          frame: layers.armFrame, scale: target.scale,
+                                          angle: cue ? start : start)
+                        if cue && !parked {
+                            let rest = self.renderer.armRotation(pixelSize: target.pixelSize,
+                                                                 progress: 0, parked: true)
+                            stage.cueArm(parked: rest, start: start)
+                        }
+                    }
                     // Also leave a still frame as the real desktop picture, so the
                     // scene survives quitting the app.
                     if let screen = NSScreen.screens.first(where: { $0.vinylID == target.id }) {

@@ -222,7 +222,12 @@ struct VinylRenderer {
         if options.theme.drawsAsLineWork {
             drawBlueprintArm(armCtx, scene, options: options)
         } else {
-            drawTonearm(armCtx, scene, options: options)
+            var armOptions = options
+            if options.theme.armRotates {
+                armOptions.progress = Self.armReferenceProgress
+                armOptions.parked = false
+            }
+            drawTonearm(armCtx, scene, options: armOptions)
         }
         guard let arm = armCtx.makeImage() else { return nil }
 
@@ -305,6 +310,44 @@ struct VinylRenderer {
         return (image, frame)
     }
 
+    // MARK: Tonearm as a rotation
+
+    /// The arm bitmap is drawn once at this progress; every other position is reached by
+    /// rotating the layer about the pivot, which is what a real pivoted arm does anyway.
+    static let armReferenceProgress: Double = 0
+
+    func armPivot(_ scene: Scene) -> CGPoint {
+        scene.platterCenter + CGPoint.polar(scene.discRadius * 1.45, 33)
+    }
+
+    /// Bearing of the arm, pivot → stylus, for a given groove position.
+    private func armBearing(_ scene: Scene, progress: Double, parked: Bool) -> CGFloat {
+        let R = scene.discRadius
+        let pivot = armPivot(scene)
+        let radius: CGFloat = parked
+            ? R * 1.12
+            : R * CGFloat(lerp(0.93, 0.40, clamp01(progress)))
+        let tip = stylusPoint(center: scene.platterCenter, pivot: pivot,
+                              armLength: R * 1.20, radius: radius)
+        return atan2(tip.y - pivot.y, tip.x - pivot.x)
+    }
+
+    /// Rotation to apply to the arm layer, relative to the bitmap's reference orientation.
+    func armRotation(pixelSize: CGSize, progress: Double, parked: Bool) -> CGFloat {
+        let scene = layout(for: pixelSize)
+        return armBearing(scene, progress: progress, parked: parked)
+             - armBearing(scene, progress: Self.armReferenceProgress, parked: false)
+    }
+
+    /// The pivot expressed as a unit position inside the arm layer, for its anchorPoint.
+    func armAnchor(pixelSize: CGSize) -> CGPoint {
+        let scene = layout(for: pixelSize)
+        let frame = armFrame(scene)
+        let pivot = armPivot(scene)
+        return CGPoint(x: (pivot.x - frame.minX) / frame.width,
+                       y: (pivot.y - frame.minY) / frame.height)
+    }
+
     /// Just the tonearm. Redrawn on its own as the needle tracks inward, which keeps
     /// the spinning record layer untouched.
     func renderArm(options: RenderOptions) -> (image: CGImage, frame: CGRect)? {
@@ -313,6 +356,12 @@ struct VinylRenderer {
         guard w > 64, h > 64 else { return nil }
         let scene = layout(for: CGSize(width: w, height: h))
         let frame = armFrame(scene)
+        var options = options
+        if options.theme.armRotates {
+            // Always the reference pose; the layer's rotation supplies the position.
+            options.progress = Self.armReferenceProgress
+            options.parked = false
+        }
         guard let ctx = transparentContext(width: Int(frame.width),
                                            height: Int(frame.height))
         else { return nil }

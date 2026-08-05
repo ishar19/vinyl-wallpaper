@@ -17,6 +17,8 @@ final class DesktopStage {
     private let overlayLayer = CALayer()
     private let lyricLayer = CALayer()
     private var spinning = false
+    /// Where the arm currently sits, so sweeps can animate from the right place.
+    private var armAngle: CGFloat = 0
 
     init(screen: NSScreen) {
         screenID = screen.vinylID
@@ -87,13 +89,72 @@ final class DesktopStage {
     }
 
     /// Only the tonearm changed — leave the spinning record untouched so it doesn't
-    /// jump when the needle tracks inward.
+    /// jump when the needle tracks inward. Used by themes whose arm is redrawn per
+    /// position rather than rotated.
     func setArm(_ image: CGImage, frame: CGRect, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         armLayer.contents = image
         armLayer.frame = frame.dividedBy(scale)
         CATransaction.commit()
+    }
+
+    /// Pins the arm layer's anchor to the pivot so rotation sweeps the arm the way a real
+    /// pivoted arm moves. anchorPoint has to be set *before* the frame, since the frame
+    /// setter derives `position` from whatever anchor is current.
+    func setArmPivot(_ anchor: CGPoint, frame: CGRect, scale: CGFloat, angle: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Identity first: `frame` reads the *transformed* bounding box, so setting it
+        // while a rotation is still applied would misplace the layer.
+        armLayer.transform = CATransform3DIdentity
+        armLayer.anchorPoint = anchor
+        armLayer.frame = frame.dividedBy(scale)
+        armLayer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+        CATransaction.commit()
+        armAngle = angle
+    }
+
+    /// Sweeps the arm toward `angle` over `duration`. Called once per poll with a target
+    /// slightly ahead of the music, so the arm keeps moving between polls instead of
+    /// stepping.
+    func sweepArm(to angle: CGFloat, duration: Double, linear: Bool = true) {
+        guard abs(angle - armAngle) > 0.0002 || duration <= 0 else { return }
+        let from = armAngle
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        armLayer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+        CATransaction.commit()
+        armAngle = angle
+
+        let sweep = CABasicAnimation(keyPath: "transform.rotation.z")
+        sweep.fromValue = from
+        sweep.toValue = angle
+        sweep.duration = duration
+        sweep.timingFunction = CAMediaTimingFunction(name: linear ? .linear : .easeInEaseOut)
+        armLayer.add(sweep, forKey: "armSweep")
+    }
+
+    /// The cue: lift back to the rest, hold, then swing in and drop onto the first groove.
+    /// What a person does when they put a new record on.
+    func cueArm(parked: CGFloat, start: CGFloat) {
+        let from = armAngle
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        armLayer.transform = CATransform3DMakeRotation(start, 0, 0, 1)
+        CATransaction.commit()
+        armAngle = start
+
+        let cue = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        cue.values = [from, parked, parked, start]
+        cue.keyTimes = [0, 0.34, 0.58, 1.0]
+        cue.timingFunctions = [
+            CAMediaTimingFunction(name: .easeInEaseOut),
+            CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(name: .easeInEaseOut),
+        ]
+        cue.duration = 1.6
+        armLayer.add(cue, forKey: "armSweep")
     }
 
     /// Swaps the lyric line with a crossfade. Passing nil clears it — used when a track
