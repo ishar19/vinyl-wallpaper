@@ -152,13 +152,22 @@ struct VinylRenderer {
 
         if options.theme.drawsAsLineWork {
             drawBlueprintBackdrop(ctx, scene, artwork: artwork, options: options)
-            if options.medium == .cassette {
-                drawBlueprintCassette(ctx, scene, artwork: artwork, options: options)
-                let layout = cassetteLayout(scene)
-                let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
-                for (centre, radius) in [(layout.leftHub, radii.supply),
-                                         (layout.rightHub, radii.takeUp)] {
-                    if let reel = renderBlueprintReel(scene, tapeRadius: radius,
+            if options.medium.isTape {
+                let hubs: (left: CGPoint, right: CGPoint, hub: CGFloat, maxTape: CGFloat)
+                if options.medium == .walkman {
+                    drawBlueprintWalkman(ctx, scene, artwork: artwork, options: options)
+                    let l = walkmanLayout(scene)
+                    hubs = (l.leftHub, l.rightHub, l.hubRadius, l.maxTapeRadius)
+                } else {
+                    drawBlueprintCassette(ctx, scene, artwork: artwork, options: options)
+                    let l = cassetteLayout(scene)
+                    hubs = (l.leftHub, l.rightHub, l.hubRadius, l.maxTapeRadius)
+                }
+                let radii = tapeRadii(hub: hubs.hub, maxTape: hubs.maxTape,
+                                      progress: options.parked ? 0 : options.progress)
+                for (centre, radius) in [(hubs.left, radii.supply), (hubs.right, radii.takeUp)] {
+                    if let reel = renderBlueprintReel(hub: hubs.hub, maxTape: hubs.maxTape,
+                                                      tapeRadius: radius,
                                                       unit: options.pixelSize.height) {
                         let side = reel.frame.width
                         ctx.draw(reel.image, in: CGRect(x: centre.x - side / 2,
@@ -177,21 +186,35 @@ struct VinylRenderer {
         if options.theme == .webs { drawWebs(ctx, size: options.pixelSize) }
         drawSleeve(ctx, scene, artwork: artwork, options: options)
         drawPlinth(ctx, scene, options: options)
-        if options.medium == .cassette {
-            drawCassetteDeck(ctx, scene, artwork: artwork, options: options)
-            drawCassetteWindow(ctx, scene, below: true)
-            let layout = cassetteLayout(scene)
-            let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
-            for (centre, radius) in [(layout.leftHub, radii.supply),
-                                     (layout.rightHub, radii.takeUp)] {
-                if let reel = renderReel(scene, tapeRadius: radius) {
+        if options.medium.isTape {
+            let hubs: (left: CGPoint, right: CGPoint, hub: CGFloat, maxTape: CGFloat)
+            if options.medium == .walkman {
+                drawWalkman(ctx, scene, artwork: artwork, options: options)
+                let l = walkmanLayout(scene)
+                hubs = (l.leftHub, l.rightHub, l.hubRadius, l.maxTapeRadius)
+            } else {
+                drawCassetteDeck(ctx, scene, artwork: artwork, options: options)
+                drawCassetteWindow(ctx, scene, below: true)
+                let l = cassetteLayout(scene)
+                hubs = (l.leftHub, l.rightHub, l.hubRadius, l.maxTapeRadius)
+            }
+            let radii = tapeRadii(hub: hubs.hub, maxTape: hubs.maxTape,
+                                  progress: options.parked ? 0 : options.progress)
+            for (centre, radius) in [(hubs.left, radii.supply), (hubs.right, radii.takeUp)] {
+                if let reel = renderReel(hub: hubs.hub, maxTape: hubs.maxTape,
+                                         tapeRadius: radius) {
                     let side = reel.frame.width
                     ctx.draw(reel.image, in: CGRect(x: centre.x - side / 2,
                                                     y: centre.y - side / 2,
                                                     width: side, height: side))
                 }
             }
-            drawCassetteWindow(ctx, scene, below: false)
+            if options.medium == .walkman {
+                drawWalkmanWindow(ctx, walkmanLayout(scene), artwork: nil,
+                                  options: options, below: false)
+            } else {
+                drawCassetteWindow(ctx, scene, below: false)
+            }
         } else {
             drawRecordShadow(ctx, scene)
             drawDisc(ctx, center: scene.platterCenter, radius: scene.discRadius,
@@ -280,21 +303,32 @@ struct VinylRenderer {
     private func cassetteLayers(_ scene: Scene, backdropCtx: CGContext, artwork: CGImage,
                                 options: RenderOptions) -> [Reel] {
         let lineWork = options.theme.drawsAsLineWork
-        if !lineWork {
-            // The dark cavity the spools sit in. Blueprint outlines the window instead.
-            drawCassetteWindow(backdropCtx, scene, below: true)
+        // Hub geometry comes from whichever tape body is loaded; the spool maths is shared.
+        let hubs: (left: CGPoint, right: CGPoint, hub: CGFloat, maxTape: CGFloat)
+        if options.medium == .walkman {
+            let l = walkmanLayout(scene)
+            hubs = (l.leftHub, l.rightHub, l.hubRadius, l.maxTapeRadius)
+        } else {
+            let l = cassetteLayout(scene)
+            hubs = (l.leftHub, l.rightHub, l.hubRadius, l.maxTapeRadius)
+            if !lineWork {
+                // The dark cavity the spools sit in. Blueprint outlines the window instead.
+                drawCassetteWindow(backdropCtx, scene, below: true)
+            }
         }
-        let layout = cassetteLayout(scene)
-        let radii = tapeRadii(layout, progress: options.parked ? 0 : options.progress)
+        let radii = tapeRadii(hub: hubs.hub, maxTape: hubs.maxTape,
+                              progress: options.parked ? 0 : options.progress)
 
         var reels: [Reel] = []
-        for (center, radius) in [(layout.leftHub, radii.supply), (layout.rightHub, radii.takeUp)] {
+        for (center, radius) in [(hubs.left, radii.supply), (hubs.right, radii.takeUp)] {
             let drawn = lineWork
-                ? renderBlueprintReel(scene, tapeRadius: radius, unit: options.pixelSize.height)
-                : renderReel(scene, tapeRadius: radius)
+                ? renderBlueprintReel(hub: hubs.hub, maxTape: hubs.maxTape,
+                                      tapeRadius: radius, unit: options.pixelSize.height)
+                : renderReel(hub: hubs.hub, maxTape: hubs.maxTape, tapeRadius: radius)
             guard let drawn else { continue }
             reels.append(Reel(image: drawn.image, center: center, side: drawn.frame.width,
-                              secondsPerTurn: reelSecondsPerTurn(layout, radius: radius)))
+                              secondsPerTurn: reelSecondsPerTurn(maxTape: hubs.maxTape,
+                                                                 radius: radius)))
         }
         return reels
     }
@@ -343,8 +377,13 @@ struct VinylRenderer {
 
         if options.theme.drawsAsLineWork {
             drawBlueprintBackdrop(backdropCtx, scene, artwork: artwork, options: options)
-            if options.medium == .cassette {
+            switch options.medium {
+            case .cassette:
                 drawBlueprintCassette(backdropCtx, scene, artwork: artwork, options: options)
+            case .walkman:
+                drawBlueprintWalkman(backdropCtx, scene, artwork: artwork, options: options)
+            case .vinyl:
+                break
             }
         } else {
             if options.theme == .webs {
@@ -352,9 +391,12 @@ struct VinylRenderer {
             }
             drawSleeve(backdropCtx, scene, artwork: artwork, options: options)
             drawPlinth(backdropCtx, scene, options: options)
-            if options.medium == .cassette {
+            switch options.medium {
+            case .cassette:
                 drawCassetteDeck(backdropCtx, scene, artwork: artwork, options: options)
-            } else {
+            case .walkman:
+                drawWalkman(backdropCtx, scene, artwork: artwork, options: options)
+            case .vinyl:
                 drawRecordShadow(backdropCtx, scene)
             }
             drawControls(backdropCtx, scene, options: options)
@@ -365,7 +407,7 @@ struct VinylRenderer {
         // Noir all lost their treatment on cassette.
         var reels: [Reel] = []
         var mediumOverlay: CGImage?
-        let onCassette = options.medium == .cassette
+        let onCassette = options.medium.isTape
         if onCassette {
             reels = cassetteLayers(scene, backdropCtx: backdropCtx, artwork: artwork,
                                    options: options)
@@ -373,7 +415,12 @@ struct VinylRenderer {
             // overlay the photoreal shell needs.
             if !options.theme.drawsAsLineWork {
                 guard let glassCtx = transparentContext(width: w, height: h) else { return nil }
-                drawCassetteWindow(glassCtx, scene, below: false)
+                if options.medium == .walkman {
+                    drawWalkmanWindow(glassCtx, walkmanLayout(scene), artwork: nil,
+                                      options: options, below: false)
+                } else {
+                    drawCassetteWindow(glassCtx, scene, below: false)
+                }
                 mediumOverlay = glassCtx.makeImage()
             }
         }
@@ -1562,6 +1609,9 @@ struct VinylRenderer {
     // MARK: Turntable body
 
     private func drawPlinth(_ ctx: CGContext, _ s: Scene, options: RenderOptions) {
+        // The Walkman is a portable player: it sits straight on the desk, so there is no
+        // plinth under it and no badge on one.
+        guard options.medium != .walkman else { return }
         let p = s.plinth
         let radius = p.height * 0.035
         let dark = options.theme.isDark
@@ -2005,6 +2055,7 @@ struct VinylRenderer {
         let dark = options.theme.isDark
         let accent = options.accent
 
+        if options.medium == .walkman { return }   // its controls live on the body
         if options.medium == .cassette {
             drawTransportKeys(ctx, s, options: options)
             drawBadge(ctx, s, dark: dark)

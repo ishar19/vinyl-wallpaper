@@ -5,13 +5,18 @@ import CoreGraphics
 enum Medium: String, CaseIterable {
     case vinyl
     case cassette
+    case walkman
 
     var displayName: String {
         switch self {
         case .vinyl: return "Vinyl"
-        case .cassette: return "Cassette"
+        case .cassette: return "Cassette deck"
+        case .walkman: return "Walkman"
         }
     }
+
+    /// Both tape media share the spool machinery; only the body around them differs.
+    var isTape: Bool { self == .cassette || self == .walkman }
 }
 
 /// A cassette in a deck. The reels are the point of it: the supply spool empties into the
@@ -62,21 +67,29 @@ extension VinylRenderer {
     /// Tape radii for a given progress. Total tape length is fixed, so the wound *area* is
     /// conserved between the two spools — which is why the radii move as square roots and
     /// the supply reel appears to shrink slowly at first and then quickly.
-    func tapeRadii(_ layout: CassetteLayout, progress: Double)
+    func tapeRadii(hub: CGFloat, maxTape: CGFloat, progress: Double)
         -> (supply: CGFloat, takeUp: CGFloat) {
-        let r0 = layout.hubRadius * 1.06
-        let rMax = layout.maxTapeRadius
-        let span = rMax * rMax - r0 * r0
+        let r0 = hub * 1.06
+        let span = maxTape * maxTape - r0 * r0
         let p = CGFloat(clamp01(progress))
         return (supply: sqrt(r0 * r0 + (1 - p) * span),
                 takeUp: sqrt(r0 * r0 + p * span))
     }
 
+    func tapeRadii(_ layout: CassetteLayout, progress: Double)
+        -> (supply: CGFloat, takeUp: CGFloat) {
+        tapeRadii(hub: layout.hubRadius, maxTape: layout.maxTapeRadius, progress: progress)
+    }
+
     /// Constant linear tape speed means angular speed goes inversely with radius, so a full
     /// spool turns slowly and an empty one races. This is the detail that sells the reels.
-    func reelSecondsPerTurn(_ layout: CassetteLayout, radius: CGFloat) -> Double {
+    func reelSecondsPerTurn(maxTape: CGFloat, radius: CGFloat) -> Double {
         let reference = 2.6                     // seconds per turn at a full spool
-        return max(0.55, reference * Double(radius / layout.maxTapeRadius))
+        return max(0.55, reference * Double(radius / maxTape))
+    }
+
+    func reelSecondsPerTurn(_ layout: CassetteLayout, radius: CGFloat) -> Double {
+        reelSecondsPerTurn(maxTape: layout.maxTapeRadius, radius: radius)
     }
 
     // MARK: Deck body and shell
@@ -228,10 +241,15 @@ extension VinylRenderer {
     /// a plain annulus turning is invisible.
     func renderReel(_ scene: Scene, tapeRadius: CGFloat) -> (image: CGImage, frame: CGRect)? {
         let layout = cassetteLayout(scene)
-        let side = Int((layout.maxTapeRadius * 2).rounded(.up)) + 2
+        return renderReel(hub: layout.hubRadius, maxTape: layout.maxTapeRadius,
+                          tapeRadius: tapeRadius)
+    }
+
+    func renderReel(hub: CGFloat, maxTape: CGFloat,
+                    tapeRadius: CGFloat) -> (image: CGImage, frame: CGRect)? {
+        let side = Int((maxTape * 2).rounded(.up)) + 2
         guard let ctx = transparentContext(width: side, height: side) else { return nil }
         let c = CGPoint(x: Double(side) / 2, y: Double(side) / 2)
-        let hub = layout.hubRadius
 
         // Wound tape: dark brown, with fine radial banding so the wind shows.
         ctx.fillCircle(center: c, radius: tapeRadius, color: rgb(58, 40, 30))
@@ -245,7 +263,7 @@ extension VinylRenderer {
             while r < tapeRadius {
                 ctx.strokeCircle(center: c, radius: r, width: max(0.6, hub * 0.012),
                                  color: rgb(255, 226, 200, i % 2 == 0 ? 0.045 : 0.015))
-                r += max(1.6, layout.maxTapeRadius * 0.021)
+                r += max(1.6, maxTape * 0.021)
                 i += 1
             }
             // Highlight along the top edge of the wind.

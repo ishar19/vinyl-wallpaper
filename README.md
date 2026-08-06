@@ -54,7 +54,7 @@ Available in both the menu bar and the panel:
 
 | Item | What it does |
 | --- | --- |
-| **Playing on** | *Vinyl* (turntable) or *Cassette* (tape deck). |
+| **Playing on** | *Vinyl* (turntable), *Cassette deck*, or *Walkman* (portable player with headphones). |
 | **Turntable** | *Centred, full size*, small in any of the four corners, or *Hidden*. |
 | **Choose my wallpaper…** | Pick any image as the background, then set Background to *My wallpaper*. |
 
@@ -226,6 +226,17 @@ Polling Spotify every 2s is far too coarse to drive lyrics, so `PlaybackClock` a
 a reported position and runs the clock locally, re-anchoring each poll to absorb drift and
 seeks. A 4Hz timer then compares the current line index — arithmetic only, no extra
 AppleScript calls — and re-renders solely when the line actually changes.
+
+**The Walkman** (`Walkman.swift`) is a third medium: a portable player with the album on the
+cassette inside it, chunky transport keys, and retro headphones resting beside it — orange
+foam pads, a sprung band, and the lead curling back to the jack. It reuses the tape mechanism
+wholesale (`Medium.isTape`), so the same conserved-area spools turn behind its window.
+
+Two things it had to get right. It draws no plinth — a portable player sits straight on the
+desk, and leaving the deck's plinth under it looked like a Walkman bolted to a turntable. And
+the headphone band is built from an explicit semicircular arc over the span between the cups:
+a bowed curve taller than its span reads as a narrow loop, and small cups on a wide thin band
+read unmistakably as a pair of sunglasses.
 
 **The cassette** (`Cassette.swift`) is a second medium rather than another theme — the
 backgrounds still apply to it, which is the whole reason `finish` exists: every theme's

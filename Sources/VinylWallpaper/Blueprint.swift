@@ -72,7 +72,10 @@ extension VinylRenderer {
         }
 
         drawSleevePlate(ctx, scene, artwork: artwork, unit: unit, hair: hair)
-        drawPlinthPlate(ctx, scene, unit: unit, hair: hair)
+        // A portable player has no plinth to sit on, so the deck plate is omitted for it.
+        if options.medium != .walkman {
+            drawPlinthPlate(ctx, scene, unit: unit, hair: hair)
+        }
         drawTitleBlock(ctx, sheet: sheet, unit: unit, hair: hair, options: options)
     }
 
@@ -222,8 +225,12 @@ extension VinylRenderer {
                      size: titleSize, weight: .bold, color: inkStrong,
                      kern: titleSize * 0.14, maxWidth: w * 0.5,
                      monospaced: true, align: .left)
-        let plate = options.medium == .cassette ? "PLATE 2 — CASSETTE, PLAN"
-                                                : "PLATE 1 — TURNTABLE, PLAN"
+        let plate: String
+        switch options.medium {
+        case .cassette: plate = "PLATE 2 — CASSETTE, PLAN"
+        case .walkman: plate = "PLATE 3 — PORTABLE PLAYER, PLAN"
+        case .vinyl: plate = "PLATE 1 — TURNTABLE, PLAN"
+        }
         ctx.drawText(plate, centeredAt: CGPoint(x: box.maxX - pad, y: box.maxY - h * 0.24),
                      size: unit * 0.0135, weight: .medium, color: inkNormal,
                      maxWidth: w * 0.44, monospaced: true, align: .right)
@@ -238,7 +245,7 @@ extension VinylRenderer {
                      centeredAt: CGPoint(x: box.minX + pad, y: box.minY + h * 0.14),
                      size: unit * 0.0125, weight: .regular, color: inkFaint,
                      maxWidth: w * 0.58, monospaced: true, align: .left)
-        ctx.drawText(options.medium == .cassette ? "4.76 CM/S" : "33⅓ RPM",
+        ctx.drawText(options.medium.isTape ? "4.76 CM/S" : "33⅓ RPM",
                      centeredAt: CGPoint(x: box.minX + w * 0.62 + pad, y: box.minY + h * 0.34),
                      size: unit * 0.0145, weight: .semibold, color: inkStrong,
                      monospaced: true, align: .left)
@@ -604,11 +611,16 @@ extension VinylRenderer {
     func renderBlueprintReel(_ scene: Scene, tapeRadius: CGFloat,
                              unit: CGFloat) -> (image: CGImage, frame: CGRect)? {
         let layout = cassetteLayout(scene)
-        let side = Int((layout.maxTapeRadius * 2).rounded(.up)) + 2
+        return renderBlueprintReel(hub: layout.hubRadius, maxTape: layout.maxTapeRadius,
+                                   tapeRadius: tapeRadius, unit: unit)
+    }
+
+    func renderBlueprintReel(hub: CGFloat, maxTape: CGFloat, tapeRadius: CGFloat,
+                             unit: CGFloat) -> (image: CGImage, frame: CGRect)? {
+        let side = Int((maxTape * 2).rounded(.up)) + 2
         guard let ctx = transparentContext(width: side, height: side) else { return nil }
         let c = CGPoint(x: Double(side) / 2, y: Double(side) / 2)
         let hair = max(1, unit * 0.0011)
-        let hub = layout.hubRadius
 
         // Wound tape as a hatched annulus.
         ctx.withState {
@@ -619,7 +631,7 @@ extension VinylRenderer {
             var r = hub * 1.12
             while r < tapeRadius {
                 ctx.strokeCircle(center: c, radius: r, width: hair * 1.1, color: inkFaint)
-                r += max(2.0, layout.maxTapeRadius * 0.075)
+                r += max(2.0, maxTape * 0.075)
             }
         }
         ctx.strokeCircle(center: c, radius: tapeRadius, width: hair * 2.4, color: inkStrong)
@@ -648,5 +660,102 @@ extension VinylRenderer {
 
         guard let image = ctx.makeImage() else { return nil }
         return (image, CGRect(x: 0, y: 0, width: Double(side), height: Double(side)))
+    }
+}
+
+// MARK: - Walkman, as a drawing
+
+extension VinylRenderer {
+
+    /// The portable player in line work. Same reasoning as the cassette plate: Blueprint
+    /// draws its own body for each medium, because falling back to another one silently
+    /// shows the wrong machine.
+    func drawBlueprintWalkman(_ ctx: CGContext, _ scene: Scene, artwork: CGImage,
+                              options: RenderOptions) {
+        let unit = options.pixelSize.height
+        let hair = max(1, unit * 0.0011)
+        let l = walkmanLayout(scene)
+        let body = l.body
+
+        // Headphones first, so the lead passes under the body outline.
+        let mid = CGPoint(x: (l.leftCup.x + l.rightCup.x) / 2, y: l.leftCup.y)
+        let bandR = (l.rightCup.x - l.leftCup.x) / 2
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.2)
+            ctx.addArc(center: mid, radius: bandR, startAngle: 0, endAngle: .pi,
+                       clockwise: false)
+            ctx.strokePath()
+        }
+        for cup in [l.leftCup, l.rightCup] {
+            ctx.strokeCircle(center: cup, radius: l.cupRadius, width: hair * 2.4,
+                             color: inkStrong)
+            ctx.strokeCircle(center: cup, radius: l.cupRadius * 0.72, width: hair * 1.8,
+                             color: inkNormal)
+            ctx.centreMark(at: cup, size: l.cupRadius * 0.5, width: hair * 1.4,
+                           color: inkNormal)
+        }
+        ctx.dashedLine(from: CGPoint(x: l.rightCup.x + l.cupRadius * 0.6, y: l.rightCup.y),
+                       to: l.jack, width: hair * 1.4, dash: unit * 0.008, color: inkFaint)
+
+        // Body, window and keys.
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.4)
+            ctx.addPath(CGPath(roundedRect: body, cornerWidth: body.height * 0.075,
+                               cornerHeight: body.height * 0.075, transform: nil))
+            ctx.strokePath()
+        }
+        ctx.withState {
+            ctx.addRect(l.label)
+            ctx.clip()
+            ctx.drawFilling(artwork, in: l.label)
+            ctx.setFillColor(rgb(16, 52, 96, 0.24))
+            ctx.fill(l.label)
+        }
+        ctx.withState {
+            ctx.setStrokeColor(inkStrong)
+            ctx.setLineWidth(hair * 2.0)
+            ctx.stroke(l.label)
+            ctx.addPath(CGPath(roundedRect: l.window, cornerWidth: l.window.height * 0.10,
+                               cornerHeight: l.window.height * 0.10, transform: nil))
+            ctx.strokePath()
+        }
+        for hub in [l.leftHub, l.rightHub] {
+            ctx.centreMark(at: hub, size: l.maxTapeRadius * 1.3, width: hair * 1.5,
+                           color: inkNormal)
+        }
+        // Key row.
+        let count = 5
+        let gap = l.keys.width * 0.022
+        let keyW = (l.keys.width - gap * CGFloat(count - 1)) / CGFloat(count)
+        ctx.withState {
+            ctx.setStrokeColor(inkNormal)
+            ctx.setLineWidth(hair * 1.8)
+            for i in 0..<count {
+                ctx.stroke(CGRect(x: l.keys.minX + CGFloat(i) * (keyW + gap), y: l.keys.minY,
+                                  width: keyW, height: l.keys.height))
+            }
+        }
+        ctx.strokeCircle(center: l.jack, radius: body.height * 0.030, width: hair * 2.0,
+                         color: inkStrong)
+
+        // Dropped well clear: at the default offset the witness line ran straight through
+        // the right earcup.
+        hDimension(ctx, from: CGPoint(x: body.minX, y: body.minY),
+                   to: CGPoint(x: body.maxX, y: body.minY),
+                   offset: -unit * 0.125, text: "113.5", unit: unit, hair: hair)
+        vDimension(ctx, from: CGPoint(x: body.maxX, y: body.minY),
+                   to: CGPoint(x: body.maxX, y: body.maxY),
+                   offset: unit * 0.045, text: "90", unit: unit, hair: hair)
+        ctx.drawText("PORTABLE PLAYER",
+                     centeredAt: CGPoint(x: body.minX, y: body.maxY + unit * 0.026),
+                     size: unit * 0.0145, weight: .semibold, color: inkNormal,
+                     kern: unit * 0.0004, monospaced: true, align: .left)
+        ctx.drawText("HEADPHONES",
+                     centeredAt: CGPoint(x: l.leftCup.x - l.cupRadius,
+                                         y: mid.y + bandR + unit * 0.026),
+                     size: unit * 0.0135, weight: .medium, color: inkNormal,
+                     monospaced: true, align: .left)
     }
 }
