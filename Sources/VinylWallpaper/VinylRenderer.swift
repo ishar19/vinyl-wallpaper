@@ -14,6 +14,11 @@ struct RenderOptions {
     var album: String = ""
     var artist: String = ""
     var medium: Medium = .vinyl
+    var placement: ScenePlacement = .full
+    /// The user's own wallpaper, for `Theme.custom`.
+    var background: CGImage? = nil
+    /// True when that wallpaper is bright, so the lyric line can switch to dark ink.
+    var backgroundIsLight = false
 }
 
 /// Draws the turntable scene: wood desk, album sleeve, plinth, record, tonearm.
@@ -31,7 +36,42 @@ struct VinylRenderer {
         var discRadius: CGFloat
     }
 
-    func layout(for size: CGSize) -> Scene {
+    /// Placement is applied here rather than at draw time on purpose: the record frame,
+    /// the arm pivot, the cassette shell and Blueprint's dimension lines are all derived
+    /// from `Scene`, so transforming it once carries the whole scene with it.
+    func layout(for size: CGSize, placement: ScenePlacement = .full) -> Scene {
+        let scene = fullLayout(for: size)
+        guard let corner = placement.corner else { return scene }
+
+        // Shrink about the group's own bounds, then pin it to the chosen corner.
+        let sleeveRect = CGRect(x: scene.sleeveCenter.x - scene.sleeveSide / 2,
+                                y: scene.sleeveCenter.y - scene.sleeveSide / 2,
+                                width: scene.sleeveSide, height: scene.sleeveSide)
+        let group = sleeveRect.union(scene.plinth)
+        let s = placement.scale
+        let margin = size.height * 0.045
+        let target = CGPoint(
+            x: corner.right ? size.width - margin - group.width * s : margin,
+            y: corner.top ? size.height - margin - group.height * s : margin)
+
+        func move(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: (p.x - group.minX) * s + target.x,
+                    y: (p.y - group.minY) * s + target.y)
+        }
+        let plinthOrigin = move(scene.plinth.origin)
+        return Scene(
+            plinth: CGRect(x: plinthOrigin.x, y: plinthOrigin.y,
+                           width: scene.plinth.width * s,
+                           height: scene.plinth.height * s),
+            sleeveCenter: move(scene.sleeveCenter),
+            sleeveSide: scene.sleeveSide * s,
+            sleeveAngle: scene.sleeveAngle,
+            platterCenter: move(scene.platterCenter),
+            discRadius: scene.discRadius * s
+        )
+    }
+
+    private func fullLayout(for size: CGSize) -> Scene {
         var plinthH = size.height * 0.58
         var plinthW = plinthH * 1.15
         var sleeve = plinthH * 0.83
@@ -87,7 +127,7 @@ struct VinylRenderer {
         guard let buffer = calloc(h * bytesPerRow, 1) else { return nil }
         defer { free(buffer) }
 
-        let scene = layout(for: CGSize(width: w, height: h))
+        let scene = layout(for: CGSize(width: w, height: h), placement: options.placement)
         drawDesk(into: buffer.assumingMemoryBound(to: UInt8.self),
                  width: w, height: h, bytesPerRow: bytesPerRow,
                  scene: scene, options: options, artwork: artwork)
@@ -101,6 +141,14 @@ struct VinylRenderer {
 
         ctx.setAllowsAntialiasing(true)
         ctx.interpolationQuality = .high
+        drawBackgroundImage(ctx, options: options)
+
+        // Hidden: background only. Everything the scene would draw is skipped, leaving the
+        // wallpaper and whatever the lyric layer adds.
+        if options.placement.isHidden {
+            guard let bare = ctx.makeImage() else { return nil }
+            return finishFlat(bare, options: options, scene: scene)
+        }
 
         if options.theme.drawsAsLineWork {
             drawBlueprintBackdrop(ctx, scene, artwork: artwork, options: options)
@@ -153,6 +201,13 @@ struct VinylRenderer {
         drawControls(ctx, scene, options: options)
 
         guard let flat = ctx.makeImage() else { return nil }
+        return finishFlat(flat, options: options, scene: scene)
+    }
+
+    /// The theme treatments for the single-image path, shared with the hidden-scene case so
+    /// a bare wallpaper still gets dithered, screened or toned like everything else.
+    private func finishFlat(_ flat: CGImage, options: RenderOptions,
+                            scene: Scene) -> CGImage? {
         if options.theme.isOneBit {
             return macDither(flat, sceneOrigin: .zero,
                              sceneHeight: options.pixelSize.height) ?? flat
@@ -161,7 +216,7 @@ struct VinylRenderer {
             guard let leaded = glassify(flat, accent: options.accent,
                                         lightFrom: CGPoint(x: 0.34, y: 0.74)) else { return flat }
             guard let lattice = renderGlassLattice(pixelSize: options.pixelSize),
-                  let out = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                  let out = CGContext(data: nil, width: Int(options.pixelSize.width), height: Int(options.pixelSize.height), bitsPerComponent: 8,
                                       bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
@@ -181,7 +236,7 @@ struct VinylRenderer {
         }
         guard options.theme.isMonochrome else { return flat }
         guard let toned = noirTone(flat),
-              let lit = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+              let lit = CGContext(data: nil, width: Int(options.pixelSize.width), height: Int(options.pixelSize.height), bitsPerComponent: 8,
                                   bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
@@ -248,7 +303,7 @@ struct VinylRenderer {
         let w = Int(options.pixelSize.width.rounded())
         let h = Int(options.pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
-        let scene = layout(for: CGSize(width: w, height: h))
+        let scene = layout(for: CGSize(width: w, height: h), placement: options.placement)
 
         // Checked before the desk pass, not after: this branch calls `render`, which draws
         // its own desk, so doing it later meant paying for the expensive per-pixel surface
@@ -275,6 +330,17 @@ struct VinylRenderer {
                         CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
         backdropCtx.setAllowsAntialiasing(true)
         backdropCtx.interpolationQuality = .high
+        drawBackgroundImage(backdropCtx, options: options)
+
+        if options.placement.isHidden {
+            guard let bare = backdropCtx.makeImage(),
+                  let blank = transparentContext(width: 1, height: 1)?.makeImage()
+            else { return nil }
+            return finish(options: options, scene: scene, backdrop: bare,
+                          record: blank, recordFrame: .zero, arm: blank, armFrame: .zero,
+                          reels: [], mediumOverlay: nil)
+        }
+
         if options.theme.drawsAsLineWork {
             drawBlueprintBackdrop(backdropCtx, scene, artwork: artwork, options: options)
             if options.medium == .cassette {
@@ -497,14 +563,20 @@ struct VinylRenderer {
     /// band above the turntable. That strip is chosen deliberately: the bottom of the
     /// screen belongs to the Dock, and the middle is the scene itself.
     func renderLyrics(current: String, next: String?, pixelSize: CGSize,
-                      theme: Theme = .walnut) -> (image: CGImage, frame: CGRect)? {
+                      theme: Theme = .walnut, placement: ScenePlacement = .full,
+                      background: CGImage? = nil) -> (image: CGImage, frame: CGRect)? {
         let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
-        let scene = layout(for: pixelSize)
+        let scene = layout(for: pixelSize, placement: placement)
 
         // Keep clear of the menu bar up top and the plinth below.
         let menuBarAllowance = pixelSize.height * 0.028
-        let bandBottom = scene.plinth.maxY
+        // With the deck shrunk into a corner — or gone — there is no plinth to sit above,
+        // and anchoring to one would drop the line into the middle of the wallpaper. Use a
+        // fixed upper band instead, which clears both the menu bar and the Dock.
+        let bandBottom = placement == .full
+            ? scene.plinth.maxY
+            : pixelSize.height * 0.60
         let bandTop = pixelSize.height - menuBarAllowance
         guard bandTop - bandBottom > pixelSize.height * 0.045 else { return nil }
 
@@ -527,7 +599,12 @@ struct VinylRenderer {
 
         // White type with a dark halo works on every dark theme, but would disappear on
         // marble — so the light theme inverts to dark ink with a light halo.
+        // A custom wallpaper can be any brightness, and a single average over the whole
+        // image is the wrong question — what matters is what sits *behind the line*. A photo
+        // of dark trees under a bright sky averages mid-grey while the band itself is pale.
         let darkInk = theme.prefersDarkText
+            || (background.map { brightnessBehind($0, band: frame, screen: pixelSize) > 0.58 }
+                ?? false)
         let mainColor = darkInk ? rgb(30, 26, 22, 0.94) : rgb(255, 253, 247, 0.98)
         let nextColor = darkInk ? rgb(48, 42, 36, 0.58) : rgb(255, 252, 245, 0.52)
         let halo = darkInk ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.80)
@@ -597,13 +674,41 @@ struct VinylRenderer {
                        y: (pivot.y - frame.minY) / frame.height)
     }
 
+    /// Mean luminance of the wallpaper *within the lyric band*, with the same cover-crop
+    /// the background is drawn with.
+    private func brightnessBehind(_ image: CGImage, band: CGRect, screen: CGSize) -> Double {
+        let cols = 40, rows = 10
+        let bpr = cols * 4
+        var buf = [UInt8](repeating: 0, count: rows * bpr)
+        buf.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(data: raw.baseAddress, width: cols, height: rows,
+                                      bitsPerComponent: 8, bytesPerRow: bpr,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                  CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return }
+            ctx.interpolationQuality = .medium
+            // Place the whole screen in band-local coordinates, so only the band is sampled.
+            let sx = CGFloat(cols) / band.width, sy = CGFloat(rows) / band.height
+            ctx.drawFilling(image, in: CGRect(x: -band.minX * sx, y: -band.minY * sy,
+                                              width: screen.width * sx,
+                                              height: screen.height * sy))
+        }
+        var sum = 0.0
+        for i in stride(from: 0, to: buf.count, by: 4) {
+            sum += (0.28 * Double(buf[i]) + 0.62 * Double(buf[i + 1])
+                    + 0.10 * Double(buf[i + 2])) / 255
+        }
+        return sum / Double(cols * rows)
+    }
+
     /// Just the tonearm. Redrawn on its own as the needle tracks inward, which keeps
     /// the spinning record layer untouched.
     func renderArm(options: RenderOptions) -> (image: CGImage, frame: CGRect)? {
         let w = Int(options.pixelSize.width.rounded())
         let h = Int(options.pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
-        let scene = layout(for: CGSize(width: w, height: h))
+        let scene = layout(for: CGSize(width: w, height: h), placement: options.placement)
         let frame = armFrame(scene)
         var options = options
         if options.theme.armRotates {
@@ -725,6 +830,16 @@ struct VinylRenderer {
             }
         case .synthwave:
             drawSynthDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow, scene: scene)
+        case .custom:
+            // Just a floor. The user's image needs a CGContext to draw into, so it goes on
+            // in `drawBackgroundImage` once one exists; this only shows if that fails.
+            for y in 0..<h {
+                let row = px + y * bytesPerRow
+                for x in 0..<w {
+                    let o = row + x * 4
+                    o[0] = 16; o[1] = 16; o[2] = 20; o[3] = 255
+                }
+            }
         case .midnight:
             drawMidnightDesk(into: px, width: w, height: h, bytesPerRow: bytesPerRow,
                              scene: scene, accent: options.accent)
@@ -1012,6 +1127,12 @@ struct VinylRenderer {
                 o[3] = 255
             }
         }
+    }
+
+    /// The user's own wallpaper, scaled to cover without distorting.
+    private func drawBackgroundImage(_ ctx: CGContext, options: RenderOptions) {
+        guard options.theme == .custom, let background = options.background else { return }
+        ctx.drawFilling(background, in: CGRect(origin: .zero, size: options.pixelSize))
     }
 
     /// A neon grid seen flat. A receding perspective grid would fight the scene, which is

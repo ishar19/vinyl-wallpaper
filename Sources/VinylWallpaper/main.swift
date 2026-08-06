@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let wallpaper = WallpaperSetter()
     private let panel = ControlPanel()
     private let lyricsProvider = LyricsProvider()
+    private let wallpaperImage = CustomWallpaper()
 
     private var statusItem: NSStatusItem!
     private var timer: Timer?
@@ -70,6 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var medium: Medium {
         get { Medium(rawValue: UserDefaults.standard.string(forKey: "medium") ?? "") ?? .vinyl }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "medium") }
+    }
+
+    private var placement: ScenePlacement {
+        get { ScenePlacement(rawValue: UserDefaults.standard.string(forKey: "placement") ?? "")
+              ?? .full }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "placement") }
     }
 
     private var lyricsEnabled: Bool {
@@ -131,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.lyrics = lyricsEnabled
         s.theme = theme
         s.medium = medium
+        s.placement = placement
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.onSpin = { [weak self] on in
             guard let self, on != self.spinEnabled else { return }
@@ -154,6 +162,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.rebuildMenu()
             self.forceRedraw()
         }
+        s.onPlacement = { [weak self] picked in
+            guard let self, picked != self.placement else { return }
+            self.placement = picked
+            self.rebuildMenu()
+            self.forceRedraw()
+        }
+        s.onChooseWallpaper = { [weak self] in self?.chooseWallpaper() }
         s.onLaunchAtLogin = { [weak self] want in self?.setLaunchAtLogin(want) }
         s.onRedraw = { [weak self] in self?.forceRedraw() }
         s.onToggleActive = { [weak self] in
@@ -170,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.lyrics = lyricsEnabled
         s.theme = theme
         s.medium = medium
+        s.placement = placement
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.active = isActive
         if let np = nowPlaying {
@@ -270,7 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let geometry = list.map { "\($0.id):\(Int($0.pixelSize.width))x\(Int($0.pixelSize.height))" }
             .joined(separator: ",")
 
-        var newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(medium.rawValue)|\(geometry)"
+        var newSceneKey = "\(np.artworkURL)|\(theme.rawValue)|\(medium.rawValue)"
+            + "|\(placement.rawValue)|\(CustomWallpaper.storedPath ?? "-")|\(geometry)"
         if medium == .cassette {
             // The spools' radii change as tape winds across, so the scene is rebuilt per
             // step. Rotation is free, but the wound diameter isn't.
@@ -340,12 +357,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let list = targets()
         let theme = self.theme
+        let placement = self.placement
+        let lyricBackground = theme == .custom ? wallpaperImage.image() : nil
         renderQueue.async { [weak self] in
             guard let self else { return }
             for target in list {
                 guard let rendered = self.renderer.renderLyrics(
                     current: current, next: next, pixelSize: target.pixelSize,
-                    theme: theme) else { continue }
+                    theme: theme, placement: placement,
+                    background: lyricBackground) else { continue }
                 DispatchQueue.main.async {
                     guard self.shownLyricIndex == .some(index) else { return }
                     self.stages[target.id]?.setLyric(rendered.image, frame: rendered.frame,
@@ -408,6 +428,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let theme = self.theme
         let medium = self.medium
+        let placement = self.placement
+        let background = theme == .custom ? wallpaperImage.image() : nil
+        let backgroundIsLight = wallpaperImage.isLight
         let album = np.album, artist = np.artist
         renderQueue.async { [weak self] in
             guard let self, let cover = self.artwork.load(url) else {
@@ -422,7 +445,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let options = RenderOptions(pixelSize: target.pixelSize,
                                             progress: progress, parked: parked,
                                             theme: theme, accent: accent,
-                                            album: album, artist: artist, medium: medium)
+                                            album: album, artist: artist, medium: medium,
+                                            placement: placement, background: background,
+                                            backgroundIsLight: backgroundIsLight)
                 guard let layers = self.renderer.renderLayers(artwork: cover, options: options),
                       let flat = self.renderer.flatten(layers, pixelSize: target.pixelSize)
                 else { continue }
@@ -467,7 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for target in list {
                 let options = RenderOptions(pixelSize: target.pixelSize,
                                             progress: progress, parked: parked, theme: theme,
-                                            accent: theme.fixedAccent ?? .fallback)
+                                            accent: theme.fixedAccent ?? .fallback,
+                                            placement: self.placement)
                 guard let arm = self.renderer.renderArm(options: options) else { continue }
                 DispatchQueue.main.async {
                     guard gen == self.generation else { return }
@@ -519,6 +545,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         menu.addItem(.separator())
+
+        let sceneItem = NSMenuItem(title: "Turntable", action: nil, keyEquivalent: "")
+        let sceneMenu = NSMenu()
+        for option in ScenePlacement.allCases {
+            let item = NSMenuItem(title: option.displayName,
+                                  action: #selector(pickPlacement(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == placement ? .on : .off
+            sceneMenu.addItem(item)
+        }
+        sceneItem.submenu = sceneMenu
+        menu.addItem(sceneItem)
+
+        let chooseWallpaper = NSMenuItem(title: "Choose my wallpaper…",
+                                         action: #selector(chooseWallpaper), keyEquivalent: "")
+        chooseWallpaper.target = self
+        chooseWallpaper.toolTip = "Pick an image, then set Background to \"My wallpaper\""
+        menu.addItem(chooseWallpaper)
 
         let mediumItem = NSMenuItem(title: "Playing on", action: nil, keyEquivalent: "")
         let mediumMenu = NSMenu()
@@ -594,6 +639,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showPanel() { panel.show() }
+
+    @objc private func pickPlacement(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let picked = ScenePlacement(rawValue: raw), picked != placement else { return }
+        placement = picked
+        rebuildMenu()
+        forceRedraw()
+    }
+
+    @objc private func chooseWallpaper() {
+        guard CustomWallpaper.choose() else { return }
+        // Picking an image is only useful if you can see it, so switch to it.
+        theme = .custom
+        rebuildMenu()
+        forceRedraw()
+    }
 
     @objc private func pickMedium(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
@@ -750,12 +811,19 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
     // VINYL_THEME=midnight to preview the dark theme; VINYL_MEDIUM=cassette for the deck.
     let theme = Theme(rawValue: ProcessInfo.processInfo.environment["VINYL_THEME"] ?? "") ?? .walnut
     let medium = Medium(rawValue: ProcessInfo.processInfo.environment["VINYL_MEDIUM"] ?? "") ?? .vinyl
+    let placement = ScenePlacement(
+        rawValue: ProcessInfo.processInfo.environment["VINYL_PLACEMENT"] ?? "") ?? .full
+    let bgPath = ProcessInfo.processInfo.environment["VINYL_BG"]
+    let bg: CGImage? = bgPath.flatMap { path in
+        CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)
+            .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+    }
     let options = RenderOptions(pixelSize: size, progress: Double(mode) ?? 0,
                                 parked: mode == "parked", theme: theme,
                                 accent: theme.fixedAccent ?? .from(cover),
                                 album: ProcessInfo.processInfo.environment["VINYL_ALBUM"] ?? "",
                                 artist: ProcessInfo.processInfo.environment["VINYL_ARTIST"] ?? "",
-                                medium: medium)
+                                medium: medium, placement: placement, background: bg)
     let renderer = VinylRenderer()
     guard var image = renderer.render(artwork: cover, options: options) else { exit(1) }
 
@@ -763,7 +831,8 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
     if args.count > 7, !args[7].isEmpty {
         let next = args.count > 8 ? args[8] : nil
         if let lyric = renderer.renderLyrics(current: args[7], next: next, pixelSize: size,
-                                             theme: theme),
+                                             theme: theme, placement: placement,
+                                             background: bg),
            let ctx = CGContext(data: nil, width: Int(width), height: Int(height),
                                bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpace(name: CGColorSpace.sRGB)!,

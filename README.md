@@ -55,6 +55,8 @@ Available in both the menu bar and the panel:
 | Item | What it does |
 | --- | --- |
 | **Playing on** | *Vinyl* (turntable) or *Cassette* (tape deck). |
+| **Turntable** | *Centred, full size*, small in any of the four corners, or *Hidden*. |
+| **Choose my wallpaper…** | Pick any image as the background, then set Background to *My wallpaper*. |
 
 | Item | What it does |
 | --- | --- |

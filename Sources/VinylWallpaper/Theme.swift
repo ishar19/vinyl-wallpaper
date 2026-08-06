@@ -14,6 +14,7 @@ enum Theme: String, CaseIterable {
     case frontPage
     case macBits
     case synthwave
+    case custom
 
     var displayName: String {
         switch self {
@@ -29,6 +30,7 @@ enum Theme: String, CaseIterable {
         case .frontPage: return "Front page"
         case .macBits: return "Classic Mac"
         case .synthwave: return "Synthwave"
+        case .custom: return "My wallpaper"
         }
     }
 
@@ -37,7 +39,7 @@ enum Theme: String, CaseIterable {
     /// that way and came out as sparse glyphs where the deck should be brightest.
     var isDark: Bool {
         switch self {
-        case .walnut, .noir, .terminal, .marble, .frontPage, .macBits: return false
+        case .walnut, .noir, .terminal, .marble, .frontPage, .macBits, .custom: return false
         case .midnight, .webs, .blueprint, .ambient, .glass, .synthwave: return true
         }
     }

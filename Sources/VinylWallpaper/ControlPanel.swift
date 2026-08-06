@@ -13,6 +13,7 @@ final class PanelState: ObservableObject {
     @Published var lyrics = true
     @Published var theme: Theme = .walnut
     @Published var medium: Medium = .vinyl
+    @Published var placement: ScenePlacement = .full
     @Published var launchAtLogin = false
     @Published var active = true
 
@@ -21,6 +22,8 @@ final class PanelState: ObservableObject {
     var onLyrics: (Bool) -> Void = { _ in }
     var onTheme: (Theme) -> Void = { _ in }
     var onMedium: (Medium) -> Void = { _ in }
+    var onPlacement: (ScenePlacement) -> Void = { _ in }
+    var onChooseWallpaper: () -> Void = {}
     var onLaunchAtLogin: (Bool) -> Void = { _ in }
     var onRedraw: () -> Void = {}
     var onToggleActive: () -> Void = {}
@@ -88,6 +91,23 @@ private struct PanelView: View {
             // A dropdown rather than a segmented control: five themes no longer fit
             // across 320pt without truncating the longer names.
             HStack {
+                Text("Turntable")
+                Spacer()
+                Picker("", selection: Binding(get: { state.placement },
+                                              set: { state.placement = $0
+                                                     state.onPlacement($0) })) {
+                    ForEach(ScenePlacement.allCases, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+            }
+            .font(.system(size: 12))
+            .controlSize(.small)
+
+            HStack {
                 Text("Playing on")
                 Spacer()
                 Picker("", selection: Binding(get: { state.medium },
@@ -132,6 +152,8 @@ private struct PanelView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(spacing: 8) {
+                Button("Choose my wallpaper…") { state.onChooseWallpaper() }
+                    .frame(maxWidth: .infinity)
                 Button("Redraw now") { state.onRedraw() }
                     .frame(maxWidth: .infinity)
                 Button(state.active ? "Restore previous wallpaper" : "Put the record back on") {
