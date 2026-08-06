@@ -57,6 +57,7 @@ Available in both the menu bar and the panel:
 | **Playing on** | *Vinyl* (turntable), *Cassette deck*, or *Walkman* (portable player with headphones). |
 | **Turntable** | *Centred, full size*, small in any of the four corners, or *Hidden*. |
 | **Choose my wallpaper…** | Pick any image as the background, then set Background to *My wallpaper*. |
+| **Lyric line** | Position (*Automatic*, top, centre, bottom), size, and a font of your own via the standard macOS font panel. |
 
 | Item | What it does |
 | --- | --- |

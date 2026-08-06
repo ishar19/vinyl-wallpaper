@@ -107,3 +107,69 @@ final class CustomWallpaper {
         return true
     }
 }
+
+/// Where the lyric line sits. `auto` keeps the behaviour tuned per scene — above the deck
+/// when it's full size, an upper band when it's in a corner or hidden.
+enum LyricPlacement: String, CaseIterable {
+    case auto, top, centre, bottom
+
+    var displayName: String {
+        switch self {
+        case .auto: return "Automatic"
+        case .top: return "Top"
+        case .centre: return "Centre"
+        case .bottom: return "Bottom"
+        }
+    }
+}
+
+enum LyricSize: String, CaseIterable {
+    case small, medium, large
+
+    var displayName: String {
+        switch self {
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Large"
+        }
+    }
+
+    var scale: CGFloat {
+        switch self {
+        case .small: return 0.78
+        case .medium: return 1.0
+        case .large: return 1.32
+        }
+    }
+}
+
+/// Bridges the standard macOS font panel. The app is an accessory, so it has to become a
+/// regular app for the panel to take focus, then drop back afterwards.
+final class FontChooser: NSObject {
+    static let shared = FontChooser()
+    private var onPick: ((String?) -> Void)?
+
+    static var storedName: String? {
+        get { UserDefaults.standard.string(forKey: "lyricFontName") }
+        set { UserDefaults.standard.set(newValue, forKey: "lyricFontName") }
+    }
+
+    func show(current: String?, onPick: @escaping (String?) -> Void) {
+        self.onPick = onPick
+        let manager = NSFontManager.shared
+        manager.target = self
+        manager.action = #selector(changeFont(_:))
+        let base = current.flatMap { NSFont(name: $0, size: 28) }
+            ?? NSFont.systemFont(ofSize: 28)
+        manager.setSelectedFont(base, isMultiple: false)
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        manager.orderFrontFontPanel(nil)
+    }
+
+    @objc func changeFont(_ sender: Any?) {
+        guard let manager = sender as? NSFontManager else { return }
+        let picked = manager.convert(NSFont.systemFont(ofSize: 28))
+        onPick?(picked.fontName)
+    }
+}

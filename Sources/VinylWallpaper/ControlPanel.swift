@@ -14,6 +14,9 @@ final class PanelState: ObservableObject {
     @Published var theme: Theme = .walnut
     @Published var medium: Medium = .vinyl
     @Published var placement: ScenePlacement = .full
+    @Published var lyricPlacement: LyricPlacement = .auto
+    @Published var lyricSize: LyricSize = .medium
+    @Published var fontLabel = "Theme default"
     @Published var launchAtLogin = false
     @Published var active = true
 
@@ -24,6 +27,10 @@ final class PanelState: ObservableObject {
     var onMedium: (Medium) -> Void = { _ in }
     var onPlacement: (ScenePlacement) -> Void = { _ in }
     var onChooseWallpaper: () -> Void = {}
+    var onLyricPlacement: (LyricPlacement) -> Void = { _ in }
+    var onLyricSize: (LyricSize) -> Void = { _ in }
+    var onChooseFont: () -> Void = {}
+    var onResetFont: () -> Void = {}
     var onLaunchAtLogin: (Bool) -> Void = { _ in }
     var onRedraw: () -> Void = {}
     var onToggleActive: () -> Void = {}
@@ -135,6 +142,45 @@ private struct PanelView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .fixedSize()
+            }
+            .font(.system(size: 12))
+            .controlSize(.small)
+
+            HStack {
+                Text("Lyrics at")
+                Spacer()
+                Picker("", selection: Binding(get: { state.lyricPlacement },
+                                              set: { state.lyricPlacement = $0
+                                                     state.onLyricPlacement($0) })) {
+                    ForEach(LyricPlacement.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+
+                Picker("", selection: Binding(get: { state.lyricSize },
+                                              set: { state.lyricSize = $0
+                                                     state.onLyricSize($0) })) {
+                    ForEach(LyricSize.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+            }
+            .font(.system(size: 12))
+            .controlSize(.small)
+
+            HStack(spacing: 6) {
+                Text("Font")
+                Spacer()
+                Button(state.fontLabel) { state.onChooseFont() }
+                    .buttonStyle(.link)
+                    .lineLimit(1)
+                if state.fontLabel != "Theme default" {
+                    Button {
+                        state.onResetFont()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Back to the theme's font")
+                }
             }
             .font(.system(size: 12))
             .controlSize(.small)

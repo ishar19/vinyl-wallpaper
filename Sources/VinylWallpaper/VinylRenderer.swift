@@ -611,21 +611,37 @@ struct VinylRenderer {
     /// screen belongs to the Dock, and the middle is the scene itself.
     func renderLyrics(current: String, next: String?, pixelSize: CGSize,
                       theme: Theme = .walnut, placement: ScenePlacement = .full,
-                      background: CGImage? = nil) -> (image: CGImage, frame: CGRect)? {
+                      background: CGImage? = nil, lyricPlacement: LyricPlacement = .auto,
+                      sizeScale: CGFloat = 1, fontName: String? = nil)
+        -> (image: CGImage, frame: CGRect)? {
         let w = Int(pixelSize.width.rounded()), h = Int(pixelSize.height.rounded())
         guard w > 64, h > 64 else { return nil }
         let scene = layout(for: pixelSize, placement: placement)
 
-        // Keep clear of the menu bar up top and the plinth below.
-        let menuBarAllowance = pixelSize.height * 0.028
-        // With the deck shrunk into a corner — or gone — there is no plinth to sit above,
-        // and anchoring to one would drop the line into the middle of the wallpaper. Use a
-        // fixed upper band instead, which clears both the menu bar and the Dock.
-        let bandBottom = placement == .full
-            ? scene.plinth.maxY
-            : pixelSize.height * 0.60
-        let bandTop = pixelSize.height - menuBarAllowance
-        guard bandTop - bandBottom > pixelSize.height * 0.045 else { return nil }
+        // `h` is already the integer pixel height above; this is the float form.
+        let screenH = pixelSize.height
+        let menuBarAllowance = screenH * 0.028
+        let bandBottom: CGFloat
+        let bandTop: CGFloat
+        switch lyricPlacement {
+        case .auto:
+            // With the deck shrunk into a corner — or gone — there is no plinth to sit
+            // above, and anchoring to one would drop the line into the middle of the
+            // wallpaper. Fall back to an upper band clear of the menu bar and the Dock.
+            bandBottom = placement == .full ? scene.plinth.maxY : screenH * 0.60
+            bandTop = screenH - menuBarAllowance
+        case .top:
+            bandBottom = screenH * 0.74
+            bandTop = screenH - menuBarAllowance
+        case .centre:
+            bandBottom = screenH * 0.42
+            bandTop = screenH * 0.60
+        case .bottom:
+            // Above the Dock, which sits along the bottom edge.
+            bandBottom = screenH * 0.045
+            bandTop = screenH * 0.235
+        }
+        guard bandTop - bandBottom > screenH * 0.045 else { return nil }
 
         let frame = CGRect(x: 0, y: bandBottom,
                            width: pixelSize.width, height: bandTop - bandBottom).integral
@@ -633,7 +649,7 @@ struct VinylRenderer {
                                            height: Int(frame.height))
         else { return nil }
 
-        let bodySize = min(pixelSize.height * 0.0345, frame.height * 0.34)
+        let bodySize = min(pixelSize.height * 0.0345 * sizeScale, frame.height * 0.34)
         let nextSize = bodySize * 0.66
         let centerX = frame.width / 2
 
@@ -665,7 +681,7 @@ struct VinylRenderer {
             ctx.drawText(current, centeredAt: CGPoint(x: centerX, y: currentY),
                          size: bodySize, weight: .semibold,
                          color: mainColor, kern: bodySize * 0.005,
-                         maxWidth: frame.width * 0.78)
+                         maxWidth: frame.width * 0.78, fontName: fontName)
         }
         if let next {
             ctx.withState {
@@ -673,7 +689,8 @@ struct VinylRenderer {
                               blur: nextSize * 0.50, color: haloNext)
                 ctx.drawText(next, centeredAt: CGPoint(x: centerX, y: nextY),
                              size: nextSize, weight: .medium,
-                             color: nextColor, maxWidth: frame.width * 0.72)
+                             color: nextColor, maxWidth: frame.width * 0.72,
+                             fontName: fontName)
             }
         }
 

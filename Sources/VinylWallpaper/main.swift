@@ -79,6 +79,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "placement") }
     }
 
+    private var lyricPlacement: LyricPlacement {
+        get { LyricPlacement(rawValue: UserDefaults.standard.string(forKey: "lyricPlacement") ?? "")
+              ?? .auto }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "lyricPlacement") }
+    }
+
+    private var lyricSize: LyricSize {
+        get { LyricSize(rawValue: UserDefaults.standard.string(forKey: "lyricSize") ?? "")
+              ?? .medium }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "lyricSize") }
+    }
+
     private var lyricsEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "showLyrics") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "showLyrics") }
@@ -139,6 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.theme = theme
         s.medium = medium
         s.placement = placement
+        s.lyricPlacement = lyricPlacement
+        s.lyricSize = lyricSize
+        s.fontLabel = FontChooser.storedName ?? "Theme default"
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.onSpin = { [weak self] on in
             guard let self, on != self.spinEnabled else { return }
@@ -169,6 +184,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.forceRedraw()
         }
         s.onChooseWallpaper = { [weak self] in self?.chooseWallpaper() }
+        s.onLyricPlacement = { [weak self] picked in
+            guard let self, picked != self.lyricPlacement else { return }
+            self.lyricPlacement = picked
+            self.refreshLyricLine()
+        }
+        s.onLyricSize = { [weak self] picked in
+            guard let self, picked != self.lyricSize else { return }
+            self.lyricSize = picked
+            self.refreshLyricLine()
+        }
+        s.onChooseFont = { [weak self] in self?.chooseLyricFont() }
+        s.onResetFont = { [weak self] in self?.resetLyricFont() }
         s.onLaunchAtLogin = { [weak self] want in self?.setLaunchAtLogin(want) }
         s.onRedraw = { [weak self] in self?.forceRedraw() }
         s.onToggleActive = { [weak self] in
@@ -186,6 +213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.theme = theme
         s.medium = medium
         s.placement = placement
+        s.lyricPlacement = lyricPlacement
+        s.lyricSize = lyricSize
+        s.fontLabel = FontChooser.storedName ?? "Theme default"
         s.launchAtLogin = SMAppService.mainApp.status == .enabled
         s.active = isActive
         if let np = nowPlaying {
@@ -359,13 +389,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let theme = self.theme
         let placement = self.placement
         let lyricBackground = theme == .custom ? wallpaperImage.image() : nil
+        let lyricPlacement = self.lyricPlacement
+        let lyricSize = self.lyricSize
+        let fontName = FontChooser.storedName
         renderQueue.async { [weak self] in
             guard let self else { return }
             for target in list {
                 guard let rendered = self.renderer.renderLyrics(
                     current: current, next: next, pixelSize: target.pixelSize,
                     theme: theme, placement: placement,
-                    background: lyricBackground) else { continue }
+                    background: lyricBackground, lyricPlacement: lyricPlacement,
+                    sizeScale: lyricSize.scale,
+                    fontName: fontName) else { continue }
                 DispatchQueue.main.async {
                     guard self.shownLyricIndex == .some(index) else { return }
                     self.stages[target.id]?.setLyric(rendered.image, frame: rendered.frame,
@@ -614,6 +649,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lyricsItem.toolTip = "Show the current line above the turntable, synced to the music"
         menu.addItem(lyricsItem)
 
+        let lyricMenuItem = NSMenuItem(title: "Lyric line", action: nil, keyEquivalent: "")
+        let lyricMenu = NSMenu()
+        lyricMenu.addItem(sectionHeader("Position"))
+        for option in LyricPlacement.allCases {
+            let item = NSMenuItem(title: option.displayName,
+                                  action: #selector(pickLyricPlacement(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == lyricPlacement ? .on : .off
+            lyricMenu.addItem(item)
+        }
+        lyricMenu.addItem(.separator())
+        lyricMenu.addItem(sectionHeader("Size"))
+        for option in LyricSize.allCases {
+            let item = NSMenuItem(title: option.displayName,
+                                  action: #selector(pickLyricSize(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == lyricSize ? .on : .off
+            lyricMenu.addItem(item)
+        }
+        lyricMenu.addItem(.separator())
+        let fontItem = NSMenuItem(title: "Choose font…", action: #selector(chooseLyricFont),
+                                  keyEquivalent: "")
+        fontItem.target = self
+        lyricMenu.addItem(fontItem)
+        let resetFont = NSMenuItem(title: FontChooser.storedName.map { "Using \($0)" }
+                                          ?? "Using the theme's font",
+                                   action: #selector(resetLyricFont), keyEquivalent: "")
+        resetFont.target = self
+        resetFont.isEnabled = FontChooser.storedName != nil
+        resetFont.toolTip = "Click to go back to the theme's own font"
+        lyricMenu.addItem(resetFont)
+        lyricMenuItem.submenu = lyricMenu
+        menu.addItem(lyricMenuItem)
+
         let refresh = NSMenuItem(title: "Redraw now", action: #selector(forceRedraw), keyEquivalent: "r")
         refresh.target = self
         menu.addItem(refresh)
@@ -639,6 +710,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showPanel() { panel.show() }
+
+    /// A dimmed, non-selectable caption used to group a submenu.
+    private func sectionHeader(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
 
     @objc private func pickPlacement(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
@@ -681,6 +759,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncStages()
         rebuildMenu()
         forceRedraw()
+    }
+
+    @objc private func pickLyricPlacement(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let picked = LyricPlacement(rawValue: raw), picked != lyricPlacement else { return }
+        lyricPlacement = picked
+        refreshLyricLine()
+    }
+
+    @objc private func pickLyricSize(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let picked = LyricSize(rawValue: raw), picked != lyricSize else { return }
+        lyricSize = picked
+        refreshLyricLine()
+    }
+
+    @objc private func chooseLyricFont() {
+        FontChooser.shared.show(current: FontChooser.storedName) { [weak self] name in
+            FontChooser.storedName = name
+            self?.refreshLyricLine()
+        }
+    }
+
+    @objc private func resetLyricFont() {
+        FontChooser.storedName = nil
+        refreshLyricLine()
+    }
+
+    /// Lyric-only settings don't touch the scene, so redraw just the line.
+    private func refreshLyricLine() {
+        shownLyricIndex = nil
+        rebuildMenu()
+        updateLyricLine()
     }
 
     @objc private func toggleLyrics() {
@@ -830,9 +941,15 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--preview" {
     // Optional trailing args: a lyric line and the following line, for checking type.
     if args.count > 7, !args[7].isEmpty {
         let next = args.count > 8 ? args[8] : nil
+        let lp = LyricPlacement(
+            rawValue: ProcessInfo.processInfo.environment["VINYL_LYRIC_AT"] ?? "") ?? .auto
+        let ls = LyricSize(
+            rawValue: ProcessInfo.processInfo.environment["VINYL_LYRIC_SIZE"] ?? "") ?? .medium
+        let lf = ProcessInfo.processInfo.environment["VINYL_LYRIC_FONT"]
         if let lyric = renderer.renderLyrics(current: args[7], next: next, pixelSize: size,
                                              theme: theme, placement: placement,
-                                             background: bg),
+                                             background: bg, lyricPlacement: lp,
+                                             sizeScale: ls.scale, fontName: lf),
            let ctx = CGContext(data: nil, width: Int(width), height: Int(height),
                                bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpace(name: CGColorSpace.sRGB)!,

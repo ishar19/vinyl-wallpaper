@@ -166,7 +166,7 @@ extension CGContext {
     func drawText(_ string: String, centeredAt point: CGPoint, size: CGFloat,
                   weight: NSFont.Weight = .regular, color: CGColor, kern: CGFloat = 0,
                   maxWidth: CGFloat? = nil, monospaced: Bool = false, serif: Bool = false,
-                  align: TextAlign = .center) {
+                  align: TextAlign = .center, fontName: String? = nil) {
         func makeLine(_ text: String, _ pointSize: CGFloat) -> CTLine {
             var font = monospaced
                 ? NSFont.monospacedSystemFont(ofSize: pointSize, weight: weight)
@@ -174,6 +174,11 @@ extension CGContext {
             if serif, let descriptor = font.fontDescriptor.withDesign(.serif),
                let serifFont = NSFont(descriptor: descriptor, size: pointSize) {
                 font = serifFont
+            }
+            // A chosen font wins over the theme's face, but only if it still resolves —
+            // fonts can be uninstalled after being picked.
+            if let fontName, let chosen = NSFont(name: fontName, size: pointSize) {
+                font = chosen
             }
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
